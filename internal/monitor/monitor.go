@@ -19,14 +19,18 @@
 package monitor
 
 import (
+	"encoding/binary"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/local/gbrl/internal/heuristic"
+	"github.com/local/gbrl/internal/interceptor"
 	"github.com/local/gbrl/internal/memory"
 	"github.com/local/gbrl/internal/policy"
 	"github.com/local/gbrl/internal/telemetry"
@@ -141,11 +145,13 @@ type EntropyObserver interface {
 
 // Config holds all runtime parameters for the monitor.
 type Config struct {
-	PID     int
-	Pol     *policy.Policy
-	RingBuf *telemetry.RingBuffer[telemetry.LogEvent]
-	Entropy EntropyObserver
-	Logger  *log.Logger
+	PID       int
+	Pol       *policy.Policy
+	RingBuf   *telemetry.RingBuffer[telemetry.LogEvent]
+	Collector telemetry.Collector
+	Entropy   EntropyObserver
+	Logger    *log.Logger
+	DryRun    bool
 
 	// EventCh is an optional channel. When non-nil, handleEntry sends each
 	// intercepted LogEvent here (non-blocking drop on full) so a TUI or other
@@ -213,6 +219,10 @@ func Run(cfg Config) error {
 				inSyscall = true
 				action := cfg.handleEntry(pid, &regs)
 
+				if cfg.DryRun {
+					continue
+				}
+
 				if action == policy.ActionKill {
 					cfg.Logger.Printf("[KILL] pid=%d %s", pid, syscallName(regs.Orig_rax))
 					_ = syscall.Kill(pid, syscall.SIGKILL)
@@ -261,8 +271,9 @@ func Run(cfg Config) error {
 
 // handleEntry is called when the tracee stops at a syscall entry. It
 // reconstructs the syscall context, extracts any relevant arguments (like
-// file paths), and asks the policy engine for a decision.
+// file paths and network endpoints), and asks the policy engine for a decision.
 func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action {
+	now := time.Now()
 	nr := regs.Orig_rax
 	name := syscallName(nr)
 
@@ -272,39 +283,102 @@ func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action 
 	}
 
 	ctx := policy.SyscallCtx{SyscallName: name}
+	rec := interceptor.CallRecord{
+		Timestamp: now,
+		Engine:    interceptor.EnginePtrace,
+		PID:       int32(pid),
+		Type:      interceptor.NormalizeEventName(name),
+		SyscallNr: nr,
+		DryRun:    cfg.DryRun,
+	}
 
-	// --- Phase 2: Memory Forensics for path-argument syscalls ---
+	// --- Memory Forensics & Metadata Extraction ---
 	switch nr {
 	case 2, 257: // open, openat
 		pathAddr := uintptr(regs.Rdi)
-		if nr == 257 { // openat: path is arg1 (RSI), not arg0
+		if nr == 257 { // openat: path is arg1 (RSI), dirfd is arg0 (RDI)
+			rec.FD = int32(regs.Rdi)
 			pathAddr = uintptr(regs.Rsi)
 		}
 		if path, err := memory.ReadString(pid, pathAddr); err == nil {
 			ctx.ResolvedPath = path
+			rec.Path = path
 		}
 
 	case 59: // execve
 		if path, err := memory.ReadString(pid, uintptr(regs.Rdi)); err == nil {
 			ctx.ResolvedPath = path
+			rec.Path = path
 		}
 
 	case 1: // write — heuristic entropy check
 		fd := regs.Rdi
 		count := int(regs.Rdx)
+		rec.FD = int32(fd)
+		rec.DataSize = count
 		if count > 0 && count <= 1<<20 { // cap at 1 MiB
 			buf, err := memory.ReadBytes(pid, uintptr(regs.Rsi), count)
-			if err == nil && cfg.Entropy.Observe(fd, buf) {
-				ctx.EntropyAlarm = true
+			if err == nil {
+				h := heuristic.ShannonEntropy(buf)
+				rec.Entropy = h
+				threshold := heuristic.EntropyThreshold
+				if cfg.Pol != nil && cfg.Pol.Heuristic.EntropyThreshold > 0 {
+					threshold = cfg.Pol.Heuristic.EntropyThreshold
+				}
+				if h >= threshold {
+					rec.HighEntropy = true
+				}
+				if cfg.Entropy != nil && cfg.Entropy.Observe(fd, buf) {
+					ctx.EntropyAlarm = true
+					rec.HighEntropy = true
+				}
 			}
 		}
+
+	case 20: // writev
+		rec.FD = int32(regs.Rdi)
+
+	case 42: // connect(fd, sockaddr*, addrlen)
+		rec.FD = int32(regs.Rdi)
+		addrLen := int(regs.Rdx)
+		if addrLen > 0 && addrLen <= 128 && regs.Rsi != 0 {
+			if raw, err := memory.ReadBytes(pid, uintptr(regs.Rsi), addrLen); err == nil {
+				rec.Addr, rec.Port = ParseSockaddr(raw)
+			}
+		}
+
+	case 44: // sendto(fd, buf, len, flags, dest_addr*, addrlen)
+		rec.FD = int32(regs.Rdi)
+		rec.DataSize = int(regs.Rdx)
+		addrLen := int(regs.R9)
+		if addrLen > 0 && addrLen <= 128 && regs.R8 != 0 {
+			if raw, err := memory.ReadBytes(pid, uintptr(regs.R8), addrLen); err == nil {
+				rec.Addr, rec.Port = ParseSockaddr(raw)
+			}
+		}
+
+	case 318: // getrandom(buf, buflen, flags)
+		rec.DataSize = int(regs.Rsi)
+
+	case 228: // clock_gettime(clockid, tp)
+		rec.ClockID = uint32(regs.Rdi)
 	}
 
-	action := cfg.Pol.Evaluate(ctx)
+	action := policy.ActionAllow
+	if cfg.Pol != nil {
+		action = cfg.Pol.Evaluate(ctx)
+	}
+
+	rec.Category = interceptor.NormalizeCategory(rec.Type, rec.HighEntropy)
+	rec.Decision = actionToDecision(action)
+
+	if cfg.Collector != nil {
+		cfg.Collector.Record(rec)
+	}
 
 	// Log the entry event to the ring buffer (non-blocking).
 	ev := telemetry.LogEvent{
-		Timestamp:    time.Now(),
+		Timestamp:    now,
 		PID:          pid,
 		SyscallNr:    nr,
 		SyscallName:  name,
@@ -312,7 +386,9 @@ func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action 
 		Action:       action.String(),
 		ResolvedPath: ctx.ResolvedPath,
 	}
-	_ = cfg.RingBuf.Push(ev)
+	if cfg.RingBuf != nil {
+		_ = cfg.RingBuf.Push(ev)
+	}
 
 	// Non-blocking send to the optional live-event channel.
 	if cfg.EventCh != nil {
@@ -323,6 +399,61 @@ func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action 
 	}
 
 	return action
+}
+
+// ParseSockaddr extracts an IP/Unix address and port from a raw Linux sockaddr struct.
+func ParseSockaddr(raw []byte) (string, uint16) {
+	if len(raw) < 2 {
+		return "", 0
+	}
+	family := binary.LittleEndian.Uint16(raw[0:2])
+	switch family {
+	case unix.AF_INET:
+		if len(raw) < 8 {
+			return "", 0
+		}
+		port := binary.BigEndian.Uint16(raw[2:4])
+		addr := net.IP(raw[4:8]).String()
+		return addr, port
+	case unix.AF_INET6:
+		if len(raw) < 24 {
+			return "", 0
+		}
+		port := binary.BigEndian.Uint16(raw[2:4])
+		addr := net.IP(raw[8:24]).String()
+		return addr, port
+	case unix.AF_UNIX:
+		if len(raw) <= 2 {
+			return "", 0
+		}
+		pathBytes := raw[2:]
+		for i, b := range pathBytes {
+			if b == 0 {
+				pathBytes = pathBytes[:i]
+				break
+			}
+		}
+		return string(pathBytes), 0
+	default:
+		return "", 0
+	}
+}
+
+func actionToDecision(a policy.Action) interceptor.PolicyDecision {
+	switch a {
+	case policy.ActionAllow:
+		return interceptor.DecisionAllow
+	case policy.ActionKill:
+		return interceptor.DecisionKill
+	case policy.ActionFreeze:
+		return interceptor.DecisionFreeze
+	case policy.ActionDeny:
+		return interceptor.DecisionDeny
+	case policy.ActionDump:
+		return interceptor.DecisionDump
+	default:
+		return interceptor.DecisionAllow
+	}
 }
 
 // handleExit captures the return value and logs it.

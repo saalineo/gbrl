@@ -23,6 +23,8 @@ const (
 	DecisionFreeze
 	// DecisionDump triggers a memory or state dump for later analysis.
 	DecisionDump
+	// DecisionKill terminates the guest/tracee immediately.
+	DecisionKill
 )
 
 func (d PolicyDecision) String() string {
@@ -37,6 +39,8 @@ func (d PolicyDecision) String() string {
 		return "Freeze"
 	case DecisionDump:
 		return "Dump"
+	case DecisionKill:
+		return "Kill"
 	default:
 		return "Unknown"
 	}

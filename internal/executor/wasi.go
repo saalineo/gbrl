@@ -182,7 +182,8 @@ func buildWASIWithOverrides(builder wazero.HostModuleBuilder, intercept intercep
 		[]api.ValueType{api.ValueTypeI32},
 	).WithName("poll_oneoff").Export("poll_oneoff")
 
-	// Override random_get to use crypto/rand instead of the deterministic default.
+	// Override random_get to use crypto/rand instead of the deterministic default,
+	// and mediate the request through the SyscallInterceptor.
 	builder.NewFunctionBuilder().WithGoModuleFunction(
 		api.GoModuleFunc(func(ctx context.Context, mod api.Module, stack []uint64) {
 			buf := uint32(stack[0])
@@ -194,6 +195,16 @@ func buildWASIWithOverrides(builder wazero.HostModuleBuilder, intercept intercep
 				stack[0] = uint64(wasiErrnoIo)
 				return
 			}
+
+			decision := intercept.OnRandomGet(data)
+			switch decision {
+			case interceptor.DecisionDeny:
+				stack[0] = uint64(wasiErrnoAcces)
+				return
+			case interceptor.DecisionFreeze:
+				select {}
+			}
+
 			if !mem.Write(buf, data) {
 				stack[0] = uint64(wasiErrnoFault)
 				return
@@ -251,11 +262,11 @@ func doWritev(mem api.Memory, fd int32, iovs uint32, iovsCount uint32, intercept
 
 func wasiPathOpen(ctx context.Context, mod api.Module, stack []uint64, intercept interceptor.SyscallInterceptor) {
 	_ = ctx
-	_ = int32(stack[0])  // dirfd
-	_ = uint32(stack[1])  // dirflags
+	dirfd := int32(stack[0])
+	_ = uint32(stack[1]) // dirflags
 	pathOff := uint32(stack[2])
 	pathLen := uint32(stack[3])
-	_ = uint64(stack[4])  // oflags
+	oflags := uint16(stack[4])
 	resultFD := uint32(stack[8])
 	mem := mod.Memory()
 
@@ -266,7 +277,7 @@ func wasiPathOpen(ctx context.Context, mod api.Module, stack []uint64, intercept
 	}
 	pathStr := string(pathBytes)
 
-	decision := intercept.OnOpenFile(pathStr, 0, 0)
+	decision := intercept.OnOpenFile(pathStr, dirfd, oflags)
 	switch decision {
 	case interceptor.DecisionDeny:
 		stack[0] = uint64(wasiErrnoAcces)
