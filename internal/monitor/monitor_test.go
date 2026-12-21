@@ -3,6 +3,8 @@ package monitor
 import (
 	"encoding/binary"
 	"net"
+	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 
@@ -118,5 +120,37 @@ func TestHandleEntry_NormalizedCallRecords(t *testing.T) {
 		if ev.DataSize != tc.wantSize || ev.ClockID != tc.wantClk {
 			t.Errorf("event[%d] size/clk = %d/%d, want %d/%d", i, ev.DataSize, ev.ClockID, tc.wantSize, tc.wantClk)
 		}
+	}
+}
+
+func TestHandleEntry_BlockedSyscallRecorded(t *testing.T) {
+	yamlCfg := "block_syscalls:\n  - SYS_SOCKET\n"
+	p := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(p, []byte(yamlCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pol, err := policy.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	col := telemetry.NewRecordingCollector(8)
+	cfg := &Config{
+		Pol:       pol,
+		Collector: col,
+		DryRun:    true,
+	}
+
+	action := cfg.handleEntry(4321, &syscall.PtraceRegs{Orig_rax: 41}) // SYS_SOCKET
+	if action != policy.ActionKill {
+		t.Fatalf("handleEntry action = %v, want ActionKill", action)
+	}
+
+	events := col.Events()
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1", len(events))
+	}
+	if events[0].Decision != interceptor.DecisionKill || events[0].Category != interceptor.CategoryNetwork {
+		t.Errorf("event[0] = %+v, want Kill + network", events[0])
 	}
 }
