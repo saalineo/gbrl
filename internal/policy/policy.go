@@ -53,9 +53,11 @@ type HeuristicConfig struct {
 
 // rawPolicy is the parsed representation of the YAML file.
 type rawPolicy struct {
-	BlockSyscalls []string        `yaml:"block_syscalls"`
-	AllowFS       []string        `yaml:"allow_fs"`
-	Heuristic     HeuristicConfig `yaml:"heuristic"`
+	BlockSyscalls  []string        `yaml:"block_syscalls"`
+	DenySyscalls   []string        `yaml:"deny_syscalls"`
+	DenyWriteOpens bool            `yaml:"deny_write_opens"`
+	AllowFS        []string        `yaml:"allow_fs"`
+	Heuristic      HeuristicConfig `yaml:"heuristic"`
 }
 
 // Policy is the compiled, ready-to-evaluate security policy.
@@ -63,6 +65,13 @@ type Policy struct {
 	// blockedSyscalls is an O(1) bitset represented as a map for syscalls
 	// that should trigger an immediate SIGKILL.
 	blockedSyscalls map[string]struct{}
+
+	// deniedSyscalls is an O(1) map for syscalls that should be denied
+	// (-ENOSYS / EACCES) without killing the process.
+	deniedSyscalls map[string]struct{}
+
+	// denyWriteOpens denies open/openat calls that request write/create/truncate access.
+	denyWriteOpens bool
 
 	// fsTrie validates filesystem paths extracted from memory arguments.
 	fsTrie *Trie
@@ -80,6 +89,9 @@ type SyscallCtx struct {
 	// populated only for path-argument syscalls (openat, execve, etc.).
 	ResolvedPath string
 
+	// IsWrite indicates a file-open syscall requesting write/create/truncate flags.
+	IsWrite bool
+
 	// EntropyAlarm is set by the heuristic engine when the ransomware threshold
 	// is exceeded.
 	EntropyAlarm bool
@@ -90,6 +102,7 @@ type SyscallCtx struct {
 func Load(path string) (*Policy, error) {
 	p := &Policy{
 		blockedSyscalls: make(map[string]struct{}),
+		deniedSyscalls:  make(map[string]struct{}),
 		fsTrie:          NewTrie(),
 		Heuristic: HeuristicConfig{
 			EntropyWindow:        8192,
@@ -114,6 +127,10 @@ func Load(path string) (*Policy, error) {
 	for _, name := range raw.BlockSyscalls {
 		p.blockedSyscalls[name] = struct{}{}
 	}
+	for _, name := range raw.DenySyscalls {
+		p.deniedSyscalls[name] = struct{}{}
+	}
+	p.denyWriteOpens = raw.DenyWriteOpens
 	for _, fsPath := range raw.AllowFS {
 		p.fsTrie.Insert(fsPath)
 	}
@@ -123,14 +140,30 @@ func Load(path string) (*Policy, error) {
 	return p, nil
 }
 
+// AddDenySyscall registers a syscall name to be denied (ActionDeny) rather than killed.
+func (p *Policy) AddDenySyscall(name string) {
+	p.deniedSyscalls[name] = struct{}{}
+}
+
+// SetDenyWriteOpens configures whether open/openat with write/create flags are denied.
+func (p *Policy) SetDenyWriteOpens(deny bool) {
+	p.denyWriteOpens = deny
+}
+
 // Evaluate applies the policy to a syscall context and returns the Action.
-// Priority: EntropyAlarm > BlockedSyscall > FSPolicy > Allow.
+// Priority: EntropyAlarm > BlockedSyscall > DeniedSyscall > WriteOpen > FSPolicy > Allow.
 func (p *Policy) Evaluate(ctx SyscallCtx) Action {
 	if ctx.EntropyAlarm {
 		return ActionFreeze
 	}
 	if _, blocked := p.blockedSyscalls[ctx.SyscallName]; blocked {
 		return ActionKill
+	}
+	if _, denied := p.deniedSyscalls[ctx.SyscallName]; denied {
+		return ActionDeny
+	}
+	if p.denyWriteOpens && ctx.IsWrite {
+		return ActionDeny
 	}
 	if ctx.ResolvedPath != "" && !p.fsTrie.IsAllowed(ctx.ResolvedPath) {
 		return ActionDeny

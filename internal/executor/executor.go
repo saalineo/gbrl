@@ -68,7 +68,14 @@ func (g *GuestExecutor) Load(ctx context.Context, cfg GuestConfig) error {
 
 	g.ctx, g.cancel = context.WithCancel(ctx)
 
-	runtimeConfig := wazero.NewRuntimeConfigInterpreter()
+	maxPages := cfg.MaxMemoryPages
+	if maxPages == 0 {
+		maxPages = 256
+	}
+
+	runtimeConfig := wazero.NewRuntimeConfigInterpreter().
+		WithMemoryLimitPages(maxPages).
+		WithCloseOnContextDone(true)
 	g.runtime = wazero.NewRuntimeWithConfig(g.ctx, runtimeConfig)
 
 	// Instantiate a custom WASI module with overridden functions.
@@ -86,11 +93,6 @@ func (g *GuestExecutor) Load(ctx context.Context, cfg GuestConfig) error {
 		g.runtime.Close(g.ctx)
 		g.runtime = nil
 		return fmt.Errorf("executor: compile module: %w", err)
-	}
-
-	maxPages := cfg.MaxMemoryPages
-	if maxPages == 0 {
-		maxPages = 256
 	}
 
 	modConfig := wazero.NewModuleConfig().

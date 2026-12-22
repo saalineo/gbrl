@@ -88,8 +88,11 @@ var syscallNames = map[uint64]string{
 	62:  "SYS_KILL",
 	63:  "SYS_UNAME",
 	72:  "SYS_FCNTL",
+	76:  "SYS_TRUNCATE",
+	77:  "SYS_FTRUNCATE",
 	78:  "SYS_GETDENTS",
 	79:  "SYS_GETCWD",
+	82:  "SYS_RENAME",
 	83:  "SYS_MKDIR",
 	84:  "SYS_RMDIR",
 	85:  "SYS_CREAT",
@@ -122,11 +125,15 @@ var syscallNames = map[uint64]string{
 	258: "SYS_MKDIRAT",
 	262: "SYS_NEWFSTATAT",
 	263: "SYS_UNLINKAT",
+	264: "SYS_RENAMEAT",
 	280: "SYS_ACCEPT4",
 	288: "SYS_ACCEPT4_",
 	302: "SYS_PRLIMIT64",
+	316: "SYS_RENAMEAT2",
 	318: "SYS_GETRANDOM",
+	322: "SYS_EXECVEAT",
 	334: "SYS_COPY_FILE_RANGE",
+	435: "SYS_CLONE3",
 }
 
 func syscallName(nr uint64) string {
@@ -176,6 +183,7 @@ func Run(cfg Config) error {
 	}
 
 	inSyscall := false // toggles between entry and exit half
+	forwardSig := 0
 
 	for {
 		if cfg.StepMode != nil && *cfg.StepMode && cfg.StepCh != nil {
@@ -183,9 +191,10 @@ func Run(cfg Config) error {
 		}
 
 		// Resume child: run until next syscall boundary.
-		if err := syscall.PtraceSyscall(pid, 0); err != nil {
+		if err := syscall.PtraceSyscall(pid, forwardSig); err != nil {
 			return fmt.Errorf("PtraceSyscall: %w", err)
 		}
+		forwardSig = 0
 
 		var ws syscall.WaitStatus
 		_, err := syscall.Wait4(pid, &ws, 0, nil)
@@ -259,12 +268,9 @@ func Run(cfg Config) error {
 				cfg.handleExit(pid, &regs)
 			}
 		} else {
-			// Forward any genuine signal (SIGSEGV, SIGTERM, etc.) to the tracee.
-			if err := syscall.PtraceSyscall(pid, int(sig)); err != nil {
-				cfg.Logger.Printf("forwarding signal %v: %v", sig, err)
-			}
-			// Re-wait without re-calling the outer PtraceSyscall at top.
-			continue
+			// Forward any genuine signal (SIGSEGV, SIGTERM, etc.) to the tracee
+			// on the next loop iteration.
+			forwardSig = int(sig)
 		}
 	}
 }
@@ -296,9 +302,14 @@ func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action 
 	switch nr {
 	case 2, 257: // open, openat
 		pathAddr := uintptr(regs.Rdi)
-		if nr == 257 { // openat: path is arg1 (RSI), dirfd is arg0 (RDI)
+		flags := regs.Rsi
+		if nr == 257 { // openat: path is arg1 (RSI), dirfd is arg0 (RDI), flags is arg2 (RDX)
 			rec.FD = int32(regs.Rdi)
 			pathAddr = uintptr(regs.Rsi)
+			flags = regs.Rdx
+		}
+		if flags&(unix.O_WRONLY|unix.O_RDWR|unix.O_CREAT|unix.O_TRUNC|unix.O_APPEND) != 0 {
+			ctx.IsWrite = true
 		}
 		if path, err := memory.ReadString(pid, pathAddr); err == nil {
 			ctx.ResolvedPath = path
@@ -306,6 +317,19 @@ func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action 
 		}
 
 	case 59: // execve
+		if path, err := memory.ReadString(pid, uintptr(regs.Rdi)); err == nil {
+			ctx.ResolvedPath = path
+			rec.Path = path
+		}
+
+	case 322, 263: // execveat, unlinkat (dirfd in RDI, path in RSI)
+		rec.FD = int32(regs.Rdi)
+		if path, err := memory.ReadString(pid, uintptr(regs.Rsi)); err == nil {
+			ctx.ResolvedPath = path
+			rec.Path = path
+		}
+
+	case 87, 83, 84: // unlink, mkdir, rmdir (path in RDI)
 		if path, err := memory.ReadString(pid, uintptr(regs.Rdi)); err == nil {
 			ctx.ResolvedPath = path
 			rec.Path = path
