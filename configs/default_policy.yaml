@@ -31,3 +31,17 @@ heuristic:
   entropy_threshold: 7.2
   # Number of high-entropy write events before the process is frozen.
   max_high_entropy_writes: 5
+
+# Trust Score Engine threshold profiles (0–100 scale).
+trust_score:
+  default_profile: default
+  profiles:
+    default:
+      min_score: 75
+      warn_score: 50
+    strict:
+      min_score: 90
+      warn_score: 75
+    permissive:
+      min_score: 50
+      warn_score: 25

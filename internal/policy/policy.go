@@ -51,13 +51,26 @@ type HeuristicConfig struct {
 	MaxHighEntropyWrites int     `yaml:"max_high_entropy_writes"`
 }
 
+// ThresholdProfile defines the minimum score cutoffs for PASS and WARN verdicts.
+type ThresholdProfile struct {
+	MinScore  int `yaml:"min_score"`
+	WarnScore int `yaml:"warn_score"`
+}
+
+// TrustScoreConfig holds customizable threshold profiles for the Trust Score Engine.
+type TrustScoreConfig struct {
+	DefaultProfile string                      `yaml:"default_profile"`
+	Profiles       map[string]ThresholdProfile `yaml:"profiles"`
+}
+
 // rawPolicy is the parsed representation of the YAML file.
 type rawPolicy struct {
-	BlockSyscalls  []string        `yaml:"block_syscalls"`
-	DenySyscalls   []string        `yaml:"deny_syscalls"`
-	DenyWriteOpens bool            `yaml:"deny_write_opens"`
-	AllowFS        []string        `yaml:"allow_fs"`
-	Heuristic      HeuristicConfig `yaml:"heuristic"`
+	BlockSyscalls  []string         `yaml:"block_syscalls"`
+	DenySyscalls   []string         `yaml:"deny_syscalls"`
+	DenyWriteOpens bool             `yaml:"deny_write_opens"`
+	AllowFS        []string         `yaml:"allow_fs"`
+	Heuristic      HeuristicConfig  `yaml:"heuristic"`
+	TrustScore     TrustScoreConfig `yaml:"trust_score"`
 }
 
 // Policy is the compiled, ready-to-evaluate security policy.
@@ -78,6 +91,9 @@ type Policy struct {
 
 	// Heuristic holds the decoded entropy detection parameters.
 	Heuristic HeuristicConfig
+
+	// TrustScore holds the decoded threshold profiles for trust scoring.
+	TrustScore TrustScoreConfig
 }
 
 // SyscallCtx is the context presented to Evaluate for each intercepted syscall.
@@ -109,6 +125,14 @@ func Load(path string) (*Policy, error) {
 			EntropyThreshold:     7.2,
 			MaxHighEntropyWrites: 5,
 		},
+		TrustScore: TrustScoreConfig{
+			DefaultProfile: "default",
+			Profiles: map[string]ThresholdProfile{
+				"default":    {MinScore: 75, WarnScore: 50},
+				"strict":     {MinScore: 90, WarnScore: 75},
+				"permissive": {MinScore: 50, WarnScore: 25},
+			},
+		},
 	}
 	if path == "" {
 		return p, nil
@@ -137,7 +161,22 @@ func Load(path string) (*Policy, error) {
 	if raw.Heuristic.EntropyWindow > 0 {
 		p.Heuristic = raw.Heuristic
 	}
+	if raw.TrustScore.DefaultProfile != "" {
+		p.TrustScore.DefaultProfile = raw.TrustScore.DefaultProfile
+	}
+	for name, prof := range raw.TrustScore.Profiles {
+		p.TrustScore.Profiles[name] = prof
+	}
 	return p, nil
+}
+
+// TrustProfile returns the named ThresholdProfile if configured.
+func (p *Policy) TrustProfile(name string) (ThresholdProfile, bool) {
+	if p == nil || len(p.TrustScore.Profiles) == 0 {
+		return ThresholdProfile{}, false
+	}
+	prof, ok := p.TrustScore.Profiles[name]
+	return prof, ok
 }
 
 // AddDenySyscall registers a syscall name to be denied (ActionDeny) rather than killed.

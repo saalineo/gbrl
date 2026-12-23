@@ -10,6 +10,11 @@
   <img src="https://img.shields.io/badge/runtime-wazero%201.12-8A2BE2?style=for-the-badge" alt="Wazero">
   <img src="https://img.shields.io/badge/TUI-tview%20%7C%20tcell-ff69b4?style=for-the-badge" alt="TUI">
   <br>
+  <img src="https://img.shields.io/badge/gate-auto--detect%20%2B%20features-008080?style=for-the-badge" alt="Gate">
+  <img src="https://img.shields.io/badge/sandbox-ephemeral%20%7C%20zero--side--effect-orange?style=for-the-badge" alt="Sandbox">
+  <img src="https://img.shields.io/badge/targets-WASM%20%7C%20ELF%20%7C%20Scripts-blueviolet?style=for-the-badge" alt="Targets">
+  <img src="https://img.shields.io/badge/isolation-ptrace%20%7C%20namespaces-informational?style=for-the-badge" alt="Isolation">
+  <br>
   <img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="License">
   <img src="https://img.shields.io/badge/status-production%20ready-success?style=for-the-badge" alt="Status">
   <img src="https://img.shields.io/badge/build-passing-brightgreen?style=for-the-badge&logo=github" alt="Build">
@@ -93,10 +98,25 @@ key_stealer.wasm: suspicious (60%)
   - accessed .env
 ```
 
+## Gate Sandbox & Feature Extraction (`internal/gate`)
+
+The `internal/gate` package provides a unified, zero-side-effect probe runner and behavioral feature extractor for untrusted plugins:
+
+- **Auto-Detection & Ephemeral Sandbox (`internal/gate/runner.go`)** — Inspects magic bytes to route targets automatically:
+  - **`.wasm` (`\0asm`)**: Runs via `executor.GuestExecutor` in a read-only ephemeral `SandboxRoot` with strict `MaxMemoryPages` limits and a context-enforced timeout.
+  - **ELF (`\x7fELF`) & Shebang scripts (`#!`)**: Runs via `internal/launcher` + `internal/monitor` with Linux namespace isolation (mount, network, PID, with unprivileged userns mapping), a read-only ephemeral scratch directory, and a process-group timeout watchdog.
+  - **Zero host side-effects**: `DefaultProbePolicy()` denies destructive filesystem operations, write/create `open`/`openat` calls, network egress, and subprocess escapes by default while still recording every attempted `CallRecord` intent.
+- **Behavioral Feature Extractor (`internal/gate/features.go`)** — `ExtractFeatures` (and `(*Result).Features()`) aggregates the `CallRecord` stream into structured `BehavioralFeatures`:
+  - **Filesystem**: Total opens/writes, unique paths, sensitive path hits (`.ssh`, `.env`, `/etc/`, `/proc/`), and out-of-sandbox traversal attempts.
+  - **Network**: Outbound connection attempts, socket probes, DNS (port 53) probes, and unique destination IPs/ports/endpoints.
+  - **Process**: `execve`/`proc_spawn` and `clone` attempts with captured paths and command arguments.
+  - **Heuristics**: Max Shannon entropy observed, high-entropy write count, and `clock_time_get`/`random_get` probe frequencies.
+
 ## Architecture
 
 The engine is composed of layered internal packages:
 
+- **`internal/gate`** — Unified plugin auto-detection, ephemeral zero-side-effect sandbox runner, and behavioral feature extractor
 - **`internal/launcher`** — Spawns a child process under ptrace with optional namespace isolation
 - **`internal/monitor`** — Ptrace event loop handling syscall entry/exit, policy evaluation, and memory forensics
 - **`internal/memory`** — Tracee memory access via `process_vm_readv` and memory dump facilities
