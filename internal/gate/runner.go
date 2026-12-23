@@ -3,6 +3,8 @@ package gate
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -72,13 +74,16 @@ type Config struct {
 
 // Result summarizes the outcome and recorded intent of a probe run.
 type Result struct {
-	Format      PluginFormat
-	Engine      interceptor.EngineType
-	ExitCode    uint32
-	TimedOut    bool
-	Duration    time.Duration
-	Events      []interceptor.CallRecord
-	SandboxRoot string
+	PluginPath      string
+	SHA256          string
+	Format          PluginFormat
+	Engine          interceptor.EngineType
+	ExitCode        uint32
+	TimedOut        bool
+	StartupDuration time.Duration
+	Duration        time.Duration
+	Events          []interceptor.CallRecord
+	SandboxRoot     string
 }
 
 // Runner auto-detects plugin formats and executes them in an ephemeral,
@@ -207,14 +212,38 @@ func (r *Runner) Run(ctx context.Context, pluginPath string, args ...string) (*R
 	runCtx, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
 	defer cancel()
 
+	hashHex, _ := fileSHA256(pluginPath)
+
+	var (
+		res *Result
+	)
 	switch format {
 	case FormatWASM:
-		return r.runWASM(runCtx, pluginPath, args, col)
+		res, err = r.runWASM(runCtx, pluginPath, args, col)
 	case FormatELF, FormatScript:
-		return r.runNative(runCtx, format, pluginPath, args, col)
+		res, err = r.runNative(runCtx, format, pluginPath, args, col)
 	default:
 		return nil, fmt.Errorf("gate: unhandled plugin format %q", format)
 	}
+	if res != nil {
+		res.PluginPath = pluginPath
+		res.SHA256 = hashHex
+	}
+	return res, err
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (r *Runner) runWASM(
@@ -223,6 +252,7 @@ func (r *Runner) runWASM(
 	args []string,
 	col *telemetry.RecordingCollector,
 ) (*Result, error) {
+	startupStart := time.Now()
 	wasmBytes, err := os.ReadFile(pluginPath)
 	if err != nil {
 		return nil, fmt.Errorf("gate: read wasm %q: %w", pluginPath, err)
@@ -266,6 +296,7 @@ func (r *Runner) runWASM(
 	defer exec.Terminate(0)
 
 	ri.PID = exec.PID()
+	startupElapsed := time.Since(startupStart)
 
 	start := time.Now()
 	exitCode, runErr := exec.Run(ctx)
@@ -274,23 +305,25 @@ func (r *Runner) runWASM(
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	if runErr != nil && !timedOut {
 		return &Result{
-			Format:      FormatWASM,
-			Engine:      interceptor.EngineWASM,
-			ExitCode:    exitCode,
-			Duration:    elapsed,
-			Events:      col.Events(),
-			SandboxRoot: sandboxRoot,
+			Format:          FormatWASM,
+			Engine:          interceptor.EngineWASM,
+			ExitCode:        exitCode,
+			StartupDuration: startupElapsed,
+			Duration:        elapsed,
+			Events:          col.Events(),
+			SandboxRoot:     sandboxRoot,
 		}, fmt.Errorf("gate: run wasm %q: %w", pluginPath, runErr)
 	}
 
 	return &Result{
-		Format:      FormatWASM,
-		Engine:      interceptor.EngineWASM,
-		ExitCode:    exitCode,
-		TimedOut:    timedOut,
-		Duration:    elapsed,
-		Events:      col.Events(),
-		SandboxRoot: sandboxRoot,
+		Format:          FormatWASM,
+		Engine:          interceptor.EngineWASM,
+		ExitCode:        exitCode,
+		TimedOut:        timedOut,
+		StartupDuration: startupElapsed,
+		Duration:        elapsed,
+		Events:          col.Events(),
+		SandboxRoot:     sandboxRoot,
 	}, nil
 }
 
@@ -331,9 +364,10 @@ func (r *Runner) runNative(
 
 	// ptrace requires the launching and monitoring OS thread to remain identical.
 	type nativeOutcome struct {
-		err      error
-		timedOut bool
-		duration time.Duration
+		err             error
+		timedOut        bool
+		startupDuration time.Duration
+		duration        time.Duration
 	}
 	outCh := make(chan nativeOutcome, 1)
 
@@ -341,6 +375,7 @@ func (r *Runner) runNative(
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 
+		startupStart := time.Now()
 		pid, err := launcher.Start(launcher.Config{
 			Args:           append([]string{absPath}, args...),
 			WorkDir:        scratchDir,
@@ -352,6 +387,7 @@ func (r *Runner) runNative(
 			outCh <- nativeOutcome{err: fmt.Errorf("gate: launch %q: %w", pluginPath, err)}
 			return
 		}
+		startupElapsed := time.Since(startupStart)
 
 		var timedOut atomic.Bool
 		done := make(chan struct{})
@@ -383,9 +419,10 @@ func (r *Runner) runNative(
 		wg.Wait()
 
 		outCh <- nativeOutcome{
-			err:      monErr,
-			timedOut: timedOut.Load() || errors.Is(ctx.Err(), context.DeadlineExceeded),
-			duration: elapsed,
+			err:             monErr,
+			timedOut:        timedOut.Load() || errors.Is(ctx.Err(), context.DeadlineExceeded),
+			startupDuration: startupElapsed,
+			duration:        elapsed,
 		}
 	}()
 
@@ -395,11 +432,12 @@ func (r *Runner) runNative(
 	}
 
 	return &Result{
-		Format:      format,
-		Engine:      interceptor.EnginePtrace,
-		TimedOut:    out.timedOut,
-		Duration:    out.duration,
-		Events:      col.Events(),
-		SandboxRoot: scratchDir,
+		Format:          format,
+		Engine:          interceptor.EnginePtrace,
+		TimedOut:        out.timedOut,
+		StartupDuration: out.startupDuration,
+		Duration:        out.duration,
+		Events:          col.Events(),
+		SandboxRoot:     scratchDir,
 	}, nil
 }
