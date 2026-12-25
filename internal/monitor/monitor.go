@@ -168,6 +168,10 @@ type Config struct {
 	// StepMode, if true, will block on StepCh before each ptrace continuation.
 	StepMode *bool
 	StepCh   <-chan struct{}
+
+	// ForensicDumpPath, when non-empty, triggers a process memory dump via
+	// internal/memory before the tracee exits or is terminated by policy.
+	ForensicDumpPath string
 }
 
 // Run enters the primary ptrace event loop. It will block, handling every
@@ -184,6 +188,17 @@ func Run(cfg Config) error {
 
 	inSyscall := false // toggles between entry and exit half
 	forwardSig := 0
+	dumped := false
+
+	dumpOnce := func() {
+		if cfg.ForensicDumpPath == "" || dumped {
+			return
+		}
+		dumped = true
+		if err := memory.Dump(pid, cfg.ForensicDumpPath); err != nil {
+			cfg.Logger.Printf("[FORENSICS] pid=%d memory dump failed: %v", pid, err)
+		}
+	}
 
 	for {
 		if cfg.StepMode != nil && *cfg.StepMode && cfg.StepCh != nil {
@@ -226,6 +241,9 @@ func Run(cfg Config) error {
 			if !inSyscall {
 				// --- SYSCALL ENTRY ---
 				inSyscall = true
+				if regs.Orig_rax == 60 || regs.Orig_rax == 231 { // SYS_EXIT, SYS_EXIT_GROUP
+					dumpOnce()
+				}
 				action := cfg.handleEntry(pid, &regs)
 
 				if cfg.DryRun {
@@ -233,6 +251,7 @@ func Run(cfg Config) error {
 				}
 
 				if action == policy.ActionKill {
+					dumpOnce()
 					cfg.Logger.Printf("[KILL] pid=%d %s", pid, syscallName(regs.Orig_rax))
 					_ = syscall.Kill(pid, syscall.SIGKILL)
 					return nil
@@ -246,6 +265,7 @@ func Run(cfg Config) error {
 					cfg.Logger.Printf("[DENY] pid=%d %s", pid, name)
 				}
 				if action == policy.ActionFreeze {
+					dumpOnce()
 					cfg.Logger.Printf("[FREEZE] pid=%d – high-entropy writes detected", pid)
 					fmt.Fprintf(os.Stderr,
 						"\n*** GBRL ALERT: possible ransomware activity in pid=%d — process frozen ***\n", pid)

@@ -48,6 +48,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		ascii        bool
 		noNamespaces bool
 		installCmd   string
+		reportDir    string
 	)
 
 	fs.StringVar(&policyPath, "policy", "", "path to YAML policy file")
@@ -61,6 +62,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&ascii, "ascii", false, "use ASCII box-drawing characters instead of Unicode")
 	fs.BoolVar(&noNamespaces, "no-namespaces", false, "disable Linux namespace isolation for native probes")
 	fs.StringVar(&installCmd, "install-cmd", "", "command to run if the gate passes (or prompts [y/N] on WARN)")
+	fs.StringVar(&reportDir, "report-dir", "", "directory for forensic audit bundles on BLOCK or critical violation (default ~/.gbrl/reports)")
 
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: gbrl-gate [flags] <plugin> [args...]\n\nFlags:\n")
@@ -136,11 +138,33 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		ASCII:   ascii,
 	}
 
-	label, exitCode, err := res.Render(stdout, labelOpts, renderOpts)
+	label, err := res.NutritionLabel(labelOpts)
 	if err != nil {
+		fmt.Fprintf(stderr, "gbrl-gate: score report: %v\n", err)
+		return gate.ExitError
+	}
+
+	var forensicPath string
+	if gate.ShouldSaveForensicBundle(label, res) {
+		savedPath, saveErr := gate.SaveForensicBundle(reportDir, label, res)
+		if saveErr != nil {
+			fmt.Fprintf(stderr, "gbrl-gate: save forensic bundle: %v\n", saveErr)
+		} else {
+			forensicPath = savedPath
+			renderOpts.ForensicReportPath = savedPath
+		}
+	}
+
+	if err := gate.Render(stdout, label, res, renderOpts); err != nil {
 		fmt.Fprintf(stderr, "gbrl-gate: render report: %v\n", err)
 		return gate.ExitError
 	}
+
+	if !jsonOut && forensicPath != "" {
+		fmt.Fprintf(stdout, "Forensic report saved to: %s\n", forensicPath)
+	}
+
+	exitCode := label.ExitCode()
 
 	if installCmd == "" {
 		return exitCode

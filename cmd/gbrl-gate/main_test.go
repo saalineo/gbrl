@@ -251,3 +251,75 @@ func TestRunWithPolicyYAML(t *testing.T) {
 		t.Fatalf("exit code = %d, want %d (stderr=%q)", code, gate.ExitPass, stderr.String())
 	}
 }
+
+func TestRunForensicBundleOnBlockAndCleanPass(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	dir := t.TempDir()
+
+	// 1. Clean plugin (PASS) should NOT create a forensic bundle or print report path.
+	cleanPath := filepath.Join(dir, "clean.wasm")
+	if err := os.WriteFile(cleanPath, buildMinimalWASM(), 0644); err != nil {
+		t.Fatalf("write clean wasm: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--no-color", cleanPath}, strings.NewReader(""), &stdout, &stderr)
+	if code != gate.ExitPass {
+		t.Fatalf("clean exit code = %d, want %d (stderr=%q)", code, gate.ExitPass, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "Forensic report saved to:") {
+		t.Fatalf("did not expect forensic report line for clean PASS:\n%s", stdout.String())
+	}
+
+	// 2. Malicious plugin accessing /etc/shadow with --min-score 90 (or strict) triggers
+	//    critical violation + forensic bundle under ~/.gbrl/reports/<sha256>/.
+	evilPath := filepath.Join(dir, "evil.wasm")
+	if err := os.WriteFile(evilPath, buildWASMPathOpen("/etc/shadow"), 0644); err != nil {
+		t.Fatalf("write evil wasm: %v", err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"--strict", "--no-color", evilPath}, strings.NewReader(""), &stdout, &stderr)
+	if code != gate.ExitBlock {
+		t.Fatalf("evil exit code = %d, want %d (stderr=%q)", code, gate.ExitBlock, stderr.String())
+	}
+
+	out := stdout.String()
+	const prefix = "Forensic report saved to: "
+	idx := strings.Index(out, prefix)
+	if idx == -1 {
+		t.Fatalf("expected %q below Nutrition Label, got:\n%s", prefix, out)
+	}
+	reportPath := strings.TrimSpace(out[idx+len(prefix):])
+	expectedParent := filepath.Join(homeDir, ".gbrl", "reports")
+	if !strings.HasPrefix(reportPath, expectedParent+string(filepath.Separator)) {
+		t.Fatalf("reportPath = %q, want under %q", reportPath, expectedParent)
+	}
+
+	for _, name := range []string{gate.ForensicCSVFilename, gate.ForensicLabelFilename, gate.ForensicMemoryFilename} {
+		if _, err := os.Stat(filepath.Join(reportPath, name)); err != nil {
+			t.Fatalf("expected forensic artifact %s in %s: %v", name, reportPath, err)
+		}
+	}
+
+	// 3. --json mode with BLOCK should emit valid JSON with forensic_report_path.
+	reportDir := t.TempDir()
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"--strict", "--json", "--report-dir", reportDir, evilPath}, strings.NewReader(""), &stdout, &stderr)
+	if code != gate.ExitBlock {
+		t.Fatalf("evil json exit code = %d, want %d (stderr=%q)", code, gate.ExitBlock, stderr.String())
+	}
+	var rep gate.JSONReport
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal json: %v\noutput:\n%s", err, stdout.String())
+	}
+	if rep.ForensicReportPath == "" {
+		t.Fatalf("expected forensic_report_path in JSONReport")
+	}
+	if _, err := os.Stat(filepath.Join(rep.ForensicReportPath, gate.ForensicMemoryFilename)); err != nil {
+		t.Fatalf("expected memory.bin in %s: %v", rep.ForensicReportPath, err)
+	}
+}

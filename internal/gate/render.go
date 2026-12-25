@@ -53,6 +53,9 @@ type RenderOptions struct {
 
 	// Syscalls optionally supplies a pre-computed raw syscall summary.
 	Syscalls *SyscallSummary
+
+	// ForensicReportPath optionally records the saved forensic bundle path for JSON output.
+	ForensicReportPath string
 }
 
 // SyscallCount aggregates counts and targets for a single raw syscall or WASI hook.
@@ -103,11 +106,12 @@ type SyscallSummary struct {
 
 // JSONReport is the machine-readable output emitted in --json mode.
 type JSONReport struct {
-	SchemaVersion  string         `json:"schema_version"`
-	ExitCode       int            `json:"exit_code"`
-	NutritionLabel NutritionLabel `json:"nutrition_label"`
-	TrustScore     TrustReport    `json:"trust_score"`
-	SyscallSummary SyscallSummary `json:"syscall_summary"`
+	SchemaVersion      string         `json:"schema_version"`
+	ExitCode           int            `json:"exit_code"`
+	ForensicReportPath string         `json:"forensic_report_path,omitempty"`
+	NutritionLabel     NutritionLabel `json:"nutrition_label"`
+	TrustScore         TrustReport    `json:"trust_score"`
+	SyscallSummary     SyscallSummary `json:"syscall_summary"`
 }
 
 // ExitCodeForVerdict maps a Trust Score Verdict to its deterministic exit code:
@@ -304,11 +308,12 @@ func BuildJSONReport(label NutritionLabel, res *Result, opts ...RenderOptions) J
 	}
 
 	return JSONReport{
-		SchemaVersion:  jsonSchemaVersion,
-		ExitCode:       normalizedLabel.ExitCode(),
-		NutritionLabel: normalizedLabel,
-		TrustScore:     normalizedLabel.Trust,
-		SyscallSummary: summary,
+		SchemaVersion:      jsonSchemaVersion,
+		ExitCode:           normalizedLabel.ExitCode(),
+		ForensicReportPath: opt.ForensicReportPath,
+		NutritionLabel:     normalizedLabel,
+		TrustScore:         normalizedLabel.Trust,
+		SyscallSummary:     summary,
 	}
 }
 

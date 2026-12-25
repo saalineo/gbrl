@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -172,6 +173,29 @@ func (g *GuestExecutor) ReadGuestMemory(addr uint32, n uint32) ([]byte, error) {
 	data, ok := mem.Read(addr, n)
 	if !ok {
 		return nil, fmt.Errorf("executor: read memory at 0x%x size %d: out of bounds", addr, n)
+	}
+	buf := make([]byte, len(data))
+	copy(buf, data)
+	return buf, nil
+}
+
+// ReadAllMemory returns a copy of the guest's entire linear memory, or nil if
+// the module defines no memory.
+func (g *GuestExecutor) ReadAllMemory() ([]byte, error) {
+	if g.module == nil {
+		return nil, fmt.Errorf("executor: not loaded")
+	}
+	mem := g.module.Memory()
+	if mem == nil || (reflect.ValueOf(mem).Kind() == reflect.Ptr && reflect.ValueOf(mem).IsNil()) {
+		return nil, nil
+	}
+	size := mem.Size()
+	if size == 0 {
+		return nil, nil
+	}
+	data, ok := mem.Read(0, size)
+	if !ok {
+		return nil, fmt.Errorf("executor: read memory at 0 size=%d: out of bounds", size)
 	}
 	buf := make([]byte, len(data))
 	copy(buf, data)

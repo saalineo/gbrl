@@ -74,16 +74,19 @@ type Config struct {
 
 // Result summarizes the outcome and recorded intent of a probe run.
 type Result struct {
-	PluginPath      string
-	SHA256          string
-	Format          PluginFormat
-	Engine          interceptor.EngineType
-	ExitCode        uint32
-	TimedOut        bool
-	StartupDuration time.Duration
-	Duration        time.Duration
-	Events          []interceptor.CallRecord
-	SandboxRoot     string
+	PluginPath       string
+	SHA256           string
+	Format           PluginFormat
+	Engine           interceptor.EngineType
+	GuestPID         int32
+	ExitCode         uint32
+	TimedOut         bool
+	StartupDuration  time.Duration
+	Duration         time.Duration
+	Events           []interceptor.CallRecord
+	SandboxRoot      string
+	WASMMemory       []byte
+	NativeMemoryDump []byte
 }
 
 // Runner auto-detects plugin formats and executes them in an ephemeral,
@@ -301,29 +304,34 @@ func (r *Runner) runWASM(
 	start := time.Now()
 	exitCode, runErr := exec.Run(ctx)
 	elapsed := time.Since(start)
+	wasmMem, _ := exec.ReadAllMemory()
 
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	if runErr != nil && !timedOut {
 		return &Result{
 			Format:          FormatWASM,
 			Engine:          interceptor.EngineWASM,
+			GuestPID:        exec.PID(),
 			ExitCode:        exitCode,
 			StartupDuration: startupElapsed,
 			Duration:        elapsed,
 			Events:          col.Events(),
 			SandboxRoot:     sandboxRoot,
+			WASMMemory:      wasmMem,
 		}, fmt.Errorf("gate: run wasm %q: %w", pluginPath, runErr)
 	}
 
 	return &Result{
 		Format:          FormatWASM,
 		Engine:          interceptor.EngineWASM,
+		GuestPID:        exec.PID(),
 		ExitCode:        exitCode,
 		TimedOut:        timedOut,
 		StartupDuration: startupElapsed,
 		Duration:        elapsed,
 		Events:          col.Events(),
 		SandboxRoot:     sandboxRoot,
+		WASMMemory:      wasmMem,
 	}, nil
 }
 
@@ -365,10 +373,12 @@ func (r *Runner) runNative(
 	// ptrace requires the launching and monitoring OS thread to remain identical.
 	type nativeOutcome struct {
 		err             error
+		pid             int
 		timedOut        bool
 		startupDuration time.Duration
 		duration        time.Duration
 	}
+	dumpPath := filepath.Join(scratchDir, "memory.bin")
 	outCh := make(chan nativeOutcome, 1)
 
 	go func() {
@@ -406,12 +416,13 @@ func (r *Runner) runNative(
 
 		start := time.Now()
 		monErr := monitor.Run(monitor.Config{
-			PID:       pid,
-			Pol:       pol,
-			Collector: col,
-			Entropy:   entropyTracker,
-			Logger:    r.cfg.Logger,
-			DryRun:    false,
+			PID:              pid,
+			Pol:              pol,
+			Collector:        col,
+			Entropy:          entropyTracker,
+			Logger:           r.cfg.Logger,
+			DryRun:           false,
+			ForensicDumpPath: dumpPath,
 		})
 		elapsed := time.Since(start)
 
@@ -420,6 +431,7 @@ func (r *Runner) runNative(
 
 		outCh <- nativeOutcome{
 			err:             monErr,
+			pid:             pid,
 			timedOut:        timedOut.Load() || errors.Is(ctx.Err(), context.DeadlineExceeded),
 			startupDuration: startupElapsed,
 			duration:        elapsed,
@@ -431,13 +443,17 @@ func (r *Runner) runNative(
 		return nil, fmt.Errorf("gate: monitor %q: %w", pluginPath, out.err)
 	}
 
+	nativeDump, _ := os.ReadFile(dumpPath)
+
 	return &Result{
-		Format:          format,
-		Engine:          interceptor.EnginePtrace,
-		TimedOut:        out.timedOut,
-		StartupDuration: out.startupDuration,
-		Duration:        out.duration,
-		Events:          col.Events(),
-		SandboxRoot:     scratchDir,
+		Format:           format,
+		Engine:           interceptor.EnginePtrace,
+		GuestPID:         int32(out.pid),
+		TimedOut:         out.timedOut,
+		StartupDuration:  out.startupDuration,
+		Duration:         out.duration,
+		Events:           col.Events(),
+		SandboxRoot:      scratchDir,
+		NativeMemoryDump: nativeDump,
 	}, nil
 }

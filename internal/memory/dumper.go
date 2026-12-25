@@ -50,17 +50,11 @@ func Dump(pid int, outputPath string) error {
 	}
 	defer f.Close()
 
-	hdr := make([]byte, 4+4+8+8+4)
-	copy(hdr[0:4], magic)
-	binary.LittleEndian.PutUint32(hdr[4:8], version)
-	binary.LittleEndian.PutUint64(hdr[8:16], uint64(time.Now().UnixNano()))
-	binary.LittleEndian.PutUint64(hdr[16:24], uint64(pid))
+	if err := writeDumpHeader(f, pid, 0); err != nil {
+		return err
+	}
 
 	var dumpCount uint32
-	// We'll write numRegions after counting
-	regionOffset := 24
-	f.Write(hdr[:regionOffset])
-
 	for _, r := range regions {
 		if !r.Readable() || r.Special() {
 			continue
@@ -69,24 +63,74 @@ func Dump(pid int, outputPath string) error {
 		if err != nil {
 			continue
 		}
-		perms := []byte(r.Perms)
-		entry := make([]byte, 8+8+4+len(perms)+8+len(data))
-		binary.LittleEndian.PutUint64(entry[0:8], r.Start)
-		binary.LittleEndian.PutUint64(entry[8:16], r.End)
-		binary.LittleEndian.PutUint32(entry[16:20], uint32(len(perms)))
-		copy(entry[20:20+len(perms)], perms)
-		binary.LittleEndian.PutUint64(entry[20+len(perms):28+len(perms)], uint64(len(data)))
-		copy(entry[28+len(perms):], data)
-		f.Write(entry)
+		if err := writeDumpRegion(f, r.Start, r.End, r.Perms, data); err != nil {
+			return err
+		}
 		dumpCount++
 	}
 
-	// Write region count back at offset 24
-	f.Seek(int64(regionOffset-4), 0)
+	// Write region count back at offset 24 (after magic+version+timestamp+pid).
+	if _, err := f.Seek(24, 0); err != nil {
+		return fmt.Errorf("seek dump header: %w", err)
+	}
 	numBuf := make([]byte, 4)
 	binary.LittleEndian.PutUint32(numBuf, dumpCount)
-	f.Write(numBuf)
+	if _, err := f.Write(numBuf); err != nil {
+		return fmt.Errorf("write region count: %w", err)
+	}
 
+	return nil
+}
+
+// DumpBuffer writes an in-memory buffer (such as WASM linear memory) to
+// outputPath using the GBRL binary dump format.
+func DumpBuffer(pid int, baseAddr uint64, perms string, data []byte, outputPath string) error {
+	f, err := os.Create(outputPath)
+	if err != nil {
+		return fmt.Errorf("create dump file: %w", err)
+	}
+	defer f.Close()
+
+	var numRegions uint32
+	if len(data) > 0 {
+		numRegions = 1
+	}
+	if err := writeDumpHeader(f, pid, numRegions); err != nil {
+		return err
+	}
+	if len(data) > 0 {
+		if err := writeDumpRegion(f, baseAddr, baseAddr+uint64(len(data)), perms, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeDumpHeader(f *os.File, pid int, numRegions uint32) error {
+	hdr := make([]byte, 28)
+	copy(hdr[0:4], magic)
+	binary.LittleEndian.PutUint32(hdr[4:8], version)
+	binary.LittleEndian.PutUint64(hdr[8:16], uint64(time.Now().UnixNano()))
+	binary.LittleEndian.PutUint64(hdr[16:24], uint64(pid))
+	binary.LittleEndian.PutUint32(hdr[24:28], numRegions)
+	if _, err := f.Write(hdr); err != nil {
+		return fmt.Errorf("write dump header: %w", err)
+	}
+	return nil
+}
+
+func writeDumpRegion(f *os.File, start, end uint64, perms string, data []byte) error {
+	permBytes := []byte(perms)
+	entry := make([]byte, 8+8+4+len(permBytes)+8+len(data))
+	binary.LittleEndian.PutUint64(entry[0:8], start)
+	binary.LittleEndian.PutUint64(entry[8:16], end)
+	binary.LittleEndian.PutUint32(entry[16:20], uint32(len(permBytes)))
+	copy(entry[20:20+len(permBytes)], permBytes)
+	binary.LittleEndian.PutUint64(entry[20+len(permBytes):28+len(permBytes)], uint64(len(data)))
+	copy(entry[28+len(permBytes):], data)
+	if _, err := f.Write(entry); err != nil {
+		return fmt.Errorf("write dump region: %w", err)
+	}
 	return nil
 }
 
