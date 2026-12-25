@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>gbrl — Restraining Wings</title>
+  <!-- Left outer wing blade -->
+  <path fill="#111111" d="M 96 52 L 32 100 L 32 204 L 60 183 L 60 114 L 96 87 Z"/>
+  <!-- Left inner wing blade -->
+  <path fill="#111111" d="M 96 103 L 72 121 L 72 196 L 96 178 Z"/>
+  <!-- Right outer wing blade (mirrored across x=128) -->
+  <path fill="#111111" d="M 160 52 L 224 100 L 224 204 L 196 183 L 196 114 L 160 87 Z"/>
+  <!-- Right inner wing blade -->
+  <path fill="#111111" d="M 160 103 L 184 121 L 184 196 L 160 178 Z"/>
+  <!-- Central restrained binary core -->
+  <rect fill="#111111" x="114" y="114" width="28" height="28"/>
+</svg>

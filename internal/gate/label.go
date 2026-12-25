@@ -46,20 +46,20 @@ const (
 
 // LabelHeader identifies the analyzed plugin, runtime, and sandbox timings.
 type LabelHeader struct {
-	PluginName      string
-	SHA256          string
-	Runtime         string
-	Format          PluginFormat
-	StartupTimeMs   int64
-	ExecutionTimeMs int64
+	PluginName      string       `json:"plugin_name"`
+	SHA256          string       `json:"sha256,omitempty"`
+	Runtime         string       `json:"runtime"`
+	Format          PluginFormat `json:"format,omitempty"`
+	StartupTimeMs   int64        `json:"startup_time_ms"`
+	ExecutionTimeMs int64        `json:"execution_time_ms"`
 }
 
 // CapabilityFact represents a single row in the Nutrition Facts table.
 type CapabilityFact struct {
-	Name          string
-	ObservedCount int
-	RiskLevel     RiskLevel
-	TopTargets    []string
+	Name          string    `json:"name"`
+	ObservedCount int       `json:"observed_count"`
+	RiskLevel     RiskLevel `json:"risk_level"`
+	TopTargets    []string  `json:"top_targets,omitempty"`
 }
 
 // PluginManifest declares the expected capabilities of a plugin.
@@ -78,29 +78,29 @@ type PluginManifest struct {
 // CapabilityDiffEntry records the comparison between declared and observed
 // behavior for a single capability or target restriction.
 type CapabilityDiffEntry struct {
-	Capability string
-	Declared   bool
-	Observed   bool
-	Status     DiffStatus
-	Detail     string
+	Capability string     `json:"capability"`
+	Declared   bool       `json:"declared"`
+	Observed   bool       `json:"observed"`
+	Status     DiffStatus `json:"status"`
+	Detail     string     `json:"detail,omitempty"`
 }
 
 // ManifestDiff summarizes all discrepancies between a PluginManifest and the
 // observed behavioral features.
 type ManifestDiff struct {
-	HasUnexpected bool
-	Unexpected    []string
-	Unused        []string
-	Entries       []CapabilityDiffEntry
+	HasUnexpected bool                  `json:"has_unexpected"`
+	Unexpected    []string              `json:"unexpected,omitempty"`
+	Unused        []string              `json:"unused,omitempty"`
+	Entries       []CapabilityDiffEntry `json:"entries"`
 }
 
 // NutritionLabel is the structured behavioral report for a sandboxed plugin.
 type NutritionLabel struct {
-	Header            LabelHeader
-	Trust             TrustReport
-	TrustSummary      string
-	Capabilities      []CapabilityFact
-	DeclaredVsObserved *ManifestDiff
+	Header             LabelHeader      `json:"header"`
+	Trust              TrustReport      `json:"trust"`
+	TrustSummary       string           `json:"trust_summary"`
+	Capabilities       []CapabilityFact `json:"capabilities"`
+	DeclaredVsObserved *ManifestDiff    `json:"declared_vs_observed,omitempty"`
 }
 
 // LabelOptions configures NutritionLabel generation.

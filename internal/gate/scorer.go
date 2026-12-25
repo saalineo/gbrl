@@ -39,9 +39,9 @@ const (
 
 // Deduction records a single risk-class penalty applied during trust scoring.
 type Deduction struct {
-	Risk   RiskClass
-	Points int
-	Reason string
+	Risk   RiskClass `json:"risk"`
+	Points int       `json:"points"`
+	Reason string    `json:"reason"`
 }
 
 // ScoreOptions configures threshold profile resolution and overrides for Score.
@@ -69,13 +69,13 @@ type ScoreOptions struct {
 // TrustReport holds the deterministic 0–100 Trust Score, letter grade (A–F),
 // gate verdict (PASS / WARN / BLOCK), applied deductions, and threshold profile.
 type TrustReport struct {
-	Score      int
-	Grade      string
-	Verdict    Verdict
-	Profile    string
-	MinScore   int
-	WarnScore  int
-	Deductions []Deduction
+	Score      int         `json:"score"`
+	Grade      string      `json:"grade"`
+	Verdict    Verdict     `json:"verdict"`
+	Profile    string      `json:"profile"`
+	MinScore   int         `json:"min_score"`
+	WarnScore  int         `json:"warn_score"`
+	Deductions []Deduction `json:"deductions"`
 }
 
 // Score extracts behavioral features from Result and computes its TrustReport.
