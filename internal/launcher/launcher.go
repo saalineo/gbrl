@@ -1,6 +1,4 @@
-// Package launcher configures process isolation and spawns the tracee under ptrace.
-// It uses Linux namespaces and ptrace bootstrapping to ensure the sandboxed process
-// starts in a controlled state.
+// Package launcher spawns tracee processes under ptrace and Linux namespaces.
 package launcher
 
 import (
@@ -13,22 +11,15 @@ import (
 const nobodyUID = 65534
 const nobodyGID = 65534
 
-// Config defines settings for launching a tracee.
 type Config struct {
-	// Args contains the command and its arguments.
-	Args []string
-
-	// WorkDir sets the working directory for the tracee if non-empty.
-	WorkDir string
-
-	// Namespaces specify which Linux namespaces to unshare.
+	Args           []string
+	WorkDir        string
 	IsolateMount   bool
 	IsolateNetwork bool
 	IsolatePID     bool
 }
 
-// Start spawns the tracee process in configured namespaces.
-// The process halts at its first instruction.
+// Start spawns the tracee halted at its first ptrace stop and returns its PID.
 func Start(cfg Config) (int, error) {
 	if len(cfg.Args) == 0 {
 		return 0, fmt.Errorf("launcher: no command specified")

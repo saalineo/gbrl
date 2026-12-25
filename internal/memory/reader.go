@@ -1,6 +1,4 @@
-// Package memory implements high-speed data extraction from a tracee's
-// address space using process_vm_readv(2). This avoids the overhead
-// of multiple PTRACE_PEEKDATA calls.
+// Package memory reads tracee memory via process_vm_readv(2).
 package memory
 
 import (
@@ -44,7 +42,6 @@ func ReadString(pid int, addr uintptr) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Trim at the first null byte.
 	for i, b := range raw {
 		if b == 0 {
 			return string(raw[:i]), nil

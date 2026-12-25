@@ -26,7 +26,7 @@ func TestShouldSaveForensicBundle(t *testing.T) {
 		t.Fatalf("expected ShouldSaveForensicBundle=false for clean PASS")
 	}
 
-	// Critical violation (sensitive path) even with WARN verdict should trigger bundle.
+	// Critical violation should trigger bundle even on WARN.
 	critRes := &Result{
 		SHA256: "bbbb",
 		Events: []interceptor.CallRecord{
@@ -41,7 +41,7 @@ func TestShouldSaveForensicBundle(t *testing.T) {
 		t.Fatalf("expected ShouldSaveForensicBundle=true for sensitive path violation")
 	}
 
-	// BLOCK verdict without other signals should also trigger bundle.
+	// BLOCK without other signals still triggers a bundle.
 	blockLabel := NutritionLabel{
 		Trust: TrustReport{Verdict: VerdictBlock, Score: 10},
 	}
@@ -89,7 +89,6 @@ func TestSaveForensicBundle(t *testing.T) {
 		t.Fatalf("bundleDir = %q, want %q", bundleDir, wantDir)
 	}
 
-	// Verify CSV syscall trace.
 	csvFile, err := os.Open(filepath.Join(bundleDir, ForensicCSVFilename))
 	if err != nil {
 		t.Fatalf("open syscalls.csv: %v", err)
@@ -103,7 +102,6 @@ func TestSaveForensicBundle(t *testing.T) {
 		t.Fatalf("syscalls.csv rows = %d, want 2", len(rows))
 	}
 
-	// Verify JSON Nutrition Label.
 	jsonBytes, err := os.ReadFile(filepath.Join(bundleDir, ForensicLabelFilename))
 	if err != nil {
 		t.Fatalf("read nutrition_label.json: %v", err)
@@ -116,7 +114,6 @@ func TestSaveForensicBundle(t *testing.T) {
 		t.Fatalf("unexpected JSON report: %+v", rep)
 	}
 
-	// Verify memory dump.
 	memBytes, err := os.ReadFile(filepath.Join(bundleDir, ForensicMemoryFilename))
 	if err != nil {
 		t.Fatalf("read memory.bin: %v", err)

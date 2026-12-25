@@ -74,10 +74,7 @@ func (r *Result) Features() BehavioralFeatures {
 	return ExtractFeatures(r.Events, r.SandboxRoot)
 }
 
-// ExtractFeatures aggregates a slice of CallRecord events into structured
-// BehavioralFeatures. If sandboxRoot is non-empty, absolute paths outside
-// sandboxRoot are counted as out-of-sandbox traversal attempts in addition to
-// explicit ".." traversal segments.
+// ExtractFeatures aggregates CallRecords into BehavioralFeatures.
 func ExtractFeatures(events []interceptor.CallRecord, sandboxRoot string) BehavioralFeatures {
 	var out BehavioralFeatures
 	out.TotalEvents = len(events)

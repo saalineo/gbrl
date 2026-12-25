@@ -11,16 +11,12 @@ import (
 )
 
 const (
-	// ForensicCSVFilename is the filename of the CSV syscall trace inside a forensic bundle.
-	ForensicCSVFilename = "syscalls.csv"
-	// ForensicLabelFilename is the filename of the JSON Nutrition Label inside a forensic bundle.
-	ForensicLabelFilename = "nutrition_label.json"
-	// ForensicMemoryFilename is the filename of the memory dump inside a forensic bundle.
+	ForensicCSVFilename    = "syscalls.csv"
+	ForensicLabelFilename  = "nutrition_label.json"
 	ForensicMemoryFilename = "memory.bin"
 )
 
-// DefaultAuditDir returns the default base directory for forensic bundles
-// (~/.gbrl/reports).
+// DefaultAuditDir returns ~/.gbrl/reports.
 func DefaultAuditDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -29,10 +25,7 @@ func DefaultAuditDir() (string, error) {
 	return filepath.Join(home, ".gbrl", "reports"), nil
 }
 
-// HasCriticalViolation reports whether the evaluated label or raw execution
-// result contains a critical security violation (execve escape, outbound
-// network, sensitive path access, out-of-sandbox traversal, high-entropy write
-// alarm, or a Kill/Freeze/Dump policy action).
+// HasCriticalViolation reports whether the run triggered a critical security signal.
 func HasCriticalViolation(label NutritionLabel, res *Result) bool {
 	for _, d := range label.Trust.Deductions {
 		switch d.Risk {
@@ -60,17 +53,13 @@ func HasCriticalViolation(label NutritionLabel, res *Result) bool {
 		f.Heuristics.HighEntropyWrites > 0
 }
 
-// ShouldSaveForensicBundle reports whether a forensic bundle should be saved
-// for the given NutritionLabel and Result (when verdict is BLOCK or a critical
-// violation was triggered).
+// ShouldSaveForensicBundle reports whether a bundle should be saved (BLOCK or critical violation).
 func ShouldSaveForensicBundle(label NutritionLabel, res *Result) bool {
 	return label.Trust.Verdict == VerdictBlock || HasCriticalViolation(label, res)
 }
 
-// SaveForensicBundle persists a forensic audit bundle (CSV syscall trace,
-// JSON Nutrition Label, and memory dump) into <auditBaseDir>/<sha256>/ and
-// returns the bundle directory path. If auditBaseDir is empty, DefaultAuditDir
-// is used.
+// SaveForensicBundle writes syscalls.csv, nutrition_label.json, and memory.bin
+// under <auditBaseDir>/<sha256>/ (defaulting to ~/.gbrl/reports).
 func SaveForensicBundle(auditBaseDir string, label NutritionLabel, res *Result) (string, error) {
 	if auditBaseDir == "" {
 		var err error
@@ -98,13 +87,11 @@ func SaveForensicBundle(auditBaseDir string, label NutritionLabel, res *Result) 
 		events = res.Events
 	}
 
-	// 1. CSV syscall trace via internal/telemetry/csv_writer.go
 	csvPath := filepath.Join(bundleDir, ForensicCSVFilename)
 	if err := telemetry.WriteCallRecordsCSV(csvPath, events); err != nil {
 		return "", fmt.Errorf("gate: write forensic csv: %w", err)
 	}
 
-	// 2. JSON Nutrition Label
 	labelPath := filepath.Join(bundleDir, ForensicLabelFilename)
 	lf, err := os.Create(labelPath)
 	if err != nil {
@@ -122,7 +109,6 @@ func SaveForensicBundle(auditBaseDir string, label NutritionLabel, res *Result) 
 		return "", fmt.Errorf("gate: close forensic label: %w", closeErr)
 	}
 
-	// 3. Memory dump via internal/memory
 	memPath := filepath.Join(bundleDir, ForensicMemoryFilename)
 	if res != nil && len(res.NativeMemoryDump) > 0 {
 		if err := os.WriteFile(memPath, res.NativeMemoryDump, 0o644); err != nil {

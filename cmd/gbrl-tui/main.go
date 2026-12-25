@@ -1,13 +1,4 @@
-// GBRL TUI (General Binary Restractor & Logger)
-// This is the primary terminal interface for real-time monitoring of
-// sandboxed processes. It provides a live view of syscall activity,
-// entropy analysis, and security alerts.
-//
-// Threading Model:
-//   - Main: Runs the tview event loop and handles UI rendering.
-//   - Monitor: Executes the launcher and ptrace loop; pushes events to eventCh.
-//   - UI Updater: Drains eventCh and safely updates UI components.
-//   - Analysis: Periodically polls entropy data and refreshes the dashboard.
+// Command gbrl-tui is a live terminal dashboard for monitoring ptrace-sandboxed processes.
 package main
 
 import (
@@ -30,17 +21,12 @@ import (
 	"github.com/rivo/tview"
 )
 
-// ─── Entropy snapshot (shared between monitor and TUI) ───────────────────────
-
-// fdEntropyEntry stores the latest entropy info for a single file descriptor.
 type fdEntropyEntry struct {
 	FD      uint64
 	Entropy float64
 	Hits    int
 }
 
-// entropyStore acts as a thread-safe cache for the latest entropy readings
-// per file descriptor. The TUI polls this store to refresh the dashboard.
 type entropyStore struct {
 	mu      sync.Mutex
 	entries map[uint64]*fdEntropyEntry
@@ -74,11 +60,6 @@ func (s *entropyStore) snapshot() []fdEntropyEntry {
 	return out
 }
 
-// ─── Instrumented EntropyTracker wrapper ─────────────────────────────────────
-
-// instrumentedTracker is a decorator for heuristic.EntropyTracker that
-// captures calculated entropy values for UI display without changing the
-// underlying detection logic.
 type instrumentedTracker struct {
 	inner *heuristic.EntropyTracker
 	store *entropyStore
@@ -97,11 +78,8 @@ func (t *instrumentedTracker) Reset(fd uint64) {
 	t.inner.Reset(fd)
 }
 
-// ─── TUI helpers ─────────────────────────────────────────────────────────────
+const maxTraceRows = 200
 
-const maxTraceRows = 200 // keep the last N events in the trace table
-
-// entropyBar returns a 10-char ASCII bar for a 0–8 entropy value.
 func entropyBar(h float64) string {
 	const width = 10
 	filled := int((h / 8.0) * float64(width))
@@ -111,7 +89,6 @@ func entropyBar(h float64) string {
 	return "[" + strings.Repeat("#", filled) + strings.Repeat(".", width-filled) + "]"
 }
 
-// actionColor returns a tview color tag for the given policy action string.
 func actionColor(action string) string {
 	switch action {
 	case "Kill":
@@ -125,15 +102,12 @@ func actionColor(action string) string {
 	}
 }
 
-// ─── Main ────────────────────────────────────────────────────────────────────
-
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, "Usage: sudo gbrl-tui [--policy <file>] <command> [args...]\n")
 		os.Exit(1)
 	}
 
-	// Parse optional --policy flag.
 	policyFile := ""
 	cmdArgs := os.Args[1:]
 	if len(cmdArgs) >= 2 && cmdArgs[0] == "--policy" {
@@ -147,7 +121,6 @@ func main() {
 
 	cmdStr := strings.Join(cmdArgs, " ")
 
-	// ── Load policy ──────────────────────────────────────────────────────────
 	pol, err := policy.Load(policyFile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gbrl-tui: load policy: %v\n", err)
@@ -158,7 +131,6 @@ func main() {
 		policyLabel = policyFile
 	}
 
-	// ── Telemetry ────────────────────────────────────────────────────────────
 	rb := telemetry.NewRingBuffer[telemetry.LogEvent](1 << 14)
 	csvWriter, err := telemetry.NewCSVWriter("/tmp/gbrl_tui_trace.csv", rb)
 	if err != nil {
@@ -168,14 +140,12 @@ func main() {
 	csvWriter.Start()
 	defer csvWriter.Stop()
 
-	// ── Entropy tracker (instrumented) ───────────────────────────────────────
 	estore := newEntropyStore()
 	innerTracker := heuristic.NewEntropyTracker(
 		pol.Heuristic.EntropyThreshold,
 		pol.Heuristic.MaxHighEntropyWrites,
 	)
 
-	// ── Event channel ────────────────────────────────────────────────────────
 	eventCh := make(chan telemetry.LogEvent, 512)
 	var monitoredPID int
 	var pidMu sync.Mutex
@@ -183,11 +153,9 @@ func main() {
 	var stepMode bool
 	stepCh := make(chan struct{})
 
-	// ── TUI construction ─────────────────────────────────────────────────────
 	app := tview.NewApplication()
 	app.EnableMouse(false)
 
-	// Header bar.
 	headerLeft := tview.NewTextView().
 		SetDynamicColors(true).
 		SetText("[cyan::b]GBRL[white] (General Binary Restractor & Logger) v1.0.0     [green::b][ STATUS: MONITORING ]")
@@ -248,13 +216,11 @@ func main() {
 		SetBorders(0, 0, 0, 0, 0, 0).
 		AddText("[::b]SHANNON ENTROPY (FD)", true, tview.AlignLeft, tview.Styles.SecondaryTextColor)
 
-	// Middle panels grid.
 	middleGrid := tview.NewGrid().
 		SetColumns(0, 35).
 		AddItem(traceFrame, 0, 0, 1, 1, 0, 0, false).
 		AddItem(entropyFrame, 0, 1, 1, 1, 0, 0, false)
 
-	// Alerts / Logs panel.
 	logsView := tview.NewTextView().
 		SetDynamicColors(true).
 		SetScrollable(true).
@@ -265,12 +231,10 @@ func main() {
 		SetBorders(0, 0, 0, 0, 0, 0).
 		AddText("[::b]SECURITY ALERTS & SYSTEM LOGS", true, tview.AlignLeft, tview.Styles.SecondaryTextColor)
 
-	// Footer / keybindings.
 	footer := tview.NewTextView().
 		SetDynamicColors(true).
 		SetText("[::b][F1][white] Step Syscall  [::b][F2][white] Send SIGKILL  [::b][F3][white] Dump Memory  [::b][Q][white]uit")
 
-	// Root layout.
 	root := tview.NewGrid().
 		SetRows(1, 1, 0, 8, 1).
 		SetBorders(true).
@@ -280,10 +244,8 @@ func main() {
 		AddItem(logsFrame, 3, 0, 1, 1, 0, 0, false).
 		AddItem(footer, 4, 0, 1, 1, 0, 0, false)
 
-	// ── Silent logger (suppress raw log output to stderr while TUI is up) ───
 	silentLogger := log.New(io.Discard, "", 0)
 
-	// ── Key bindings ─────────────────────────────────────────────────────────
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch event.Key() {
 		case tcell.KeyF1: // Step Syscall
@@ -345,12 +307,9 @@ func main() {
 		return event
 	})
 
-	// Build the final layout.
-	// tview's app.SetRoot sets keyboard focus.
 	pages := tview.NewPages().
 		AddPage("bg", root, true, true)
 
-	// ── Launch monitor in background goroutine ────────────────────────────────
 	go func() {
 		launchCfg := launcher.Config{
 			Args:           cmdArgs,
@@ -398,7 +357,6 @@ func main() {
 			})
 		}
 
-		// Tracee exited.
 		app.QueueUpdateDraw(func() {
 			ts := time.Now().Format("15:04:05.0")
 			fmt.Fprintf(logsView, "[%s] [green][INFO] Tracee pid=%d exited.[white]\n", ts, pid)
@@ -407,16 +365,14 @@ func main() {
 		close(eventCh)
 	}()
 
-	// ── Drain goroutine: eventCh → UI ─────────────────────────────────────────
-	traceRow := 1 // next row to write (0 = header)
+	traceRow := 1
 	go func() {
 		for ev := range eventCh {
-			e := ev // capture
+			e := ev
 			app.QueueUpdateDraw(func() {
 				ts := e.Timestamp.Format("15:04:05.0")
 				col := actionColor(e.Action)
 
-				// Resolved path / arg summary for display.
 				arg := ""
 				if e.ResolvedPath != "" {
 					arg = e.ResolvedPath
@@ -424,13 +380,12 @@ func main() {
 					arg = fmt.Sprintf("arg0=0x%x", e.Args[0])
 				}
 
-				// Roll the table if full.
 				if traceRow-1 >= maxTraceRows {
 					traceTable.RemoveRow(1)
 				} else {
 					traceRow++
 				}
-				row := traceTable.GetRowCount() // append at end
+				row := traceTable.GetRowCount()
 
 				traceTable.SetCell(row, 0, tview.NewTableCell(ts).SetSelectable(false))
 				traceTable.SetCell(row, 1, tview.NewTableCell(fmt.Sprintf("%d", e.PID)).SetSelectable(false))
@@ -439,10 +394,8 @@ func main() {
 				traceTable.SetCell(row, 4, tview.NewTableCell(col+e.Action+"[white]").
 					SetSelectable(false))
 
-				// Scroll to the latest row.
 				traceTable.ScrollToEnd()
 
-				// Log alerts.
 				if e.Action != "Allow" {
 					alertColor := col
 					ts2 := e.Timestamp.Format("15:04:05.0")
@@ -454,7 +407,6 @@ func main() {
 		}
 	}()
 
-	// ── Entropy poll goroutine ────────────────────────────────────────────────
 	go func() {
 		tick := time.NewTicker(500 * time.Millisecond)
 		defer tick.Stop()
@@ -464,7 +416,6 @@ func main() {
 				continue
 			}
 			app.QueueUpdateDraw(func() {
-				// Clear old data rows (keep header row 0).
 				for entropyTable.GetRowCount() > 1 {
 					entropyTable.RemoveRow(entropyTable.GetRowCount() - 1)
 				}
@@ -485,7 +436,6 @@ func main() {
 		}
 	}()
 
-	// ── Clock goroutine ───────────────────────────────────────────────────────
 	go func() {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
@@ -497,7 +447,6 @@ func main() {
 		}
 	}()
 
-	// ── Run UI ────────────────────────────────────────────────────────────────
 	if err := app.SetRoot(pages, true).SetFocus(pages).Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "gbrl-tui: %v\n", err)
 		os.Exit(1)

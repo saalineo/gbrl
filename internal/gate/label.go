@@ -144,8 +144,7 @@ func (r *Result) NutritionLabel(opts ...LabelOptions) (NutritionLabel, error) {
 	return BuildNutritionLabel(r, features, trust, opt), nil
 }
 
-// BuildNutritionLabel constructs a NutritionLabel from a Result, extracted
-// BehavioralFeatures, and computed TrustReport.
+// BuildNutritionLabel constructs a NutritionLabel from features and trust score.
 func BuildNutritionLabel(
 	res *Result,
 	features BehavioralFeatures,

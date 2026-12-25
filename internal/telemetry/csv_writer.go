@@ -1,6 +1,4 @@
-// Package telemetry provides event logging and export facilities, including
-// a lock-free ring buffer for high-frequency telemetry and a CSV writer for
-// post-hoc analysis of collected events.
+// Package telemetry provides lock-free ring-buffer event collection and CSV export.
 package telemetry
 
 import (
@@ -49,7 +47,6 @@ func NewCSVWriter(path string, rb *RingBuffer[LogEvent]) (*CSVWriter, error) {
 	w := csv.NewWriter(f)
 	cw := &CSVWriter{rb: rb, w: w, f: f, done: make(chan struct{})}
 
-	// Write header only if the file is brand new (zero size).
 	info, _ := f.Stat()
 	if info.Size() == 0 {
 		_ = w.Write(csvHeader)

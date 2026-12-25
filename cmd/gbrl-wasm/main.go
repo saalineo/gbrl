@@ -1,11 +1,4 @@
-// The gbrl-wasm command is a utility for running WASI-compatible binaries
-// within the gbrl sandbox. It uses the internal SyscallInterceptor to
-// monitor and control guest behavior, serving as a reference for the
-// platform's sandboxing capabilities.
-//
-// Example usage:
-//
-//	gbrl-wasm [--sandbox <dir>] <file.wasm> [args...]
+// Command gbrl-wasm runs a WASI binary inside the GBRL WASM sandbox.
 package main
 
 import (

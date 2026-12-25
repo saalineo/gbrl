@@ -1,6 +1,4 @@
-// Package policy implements the security rules engine for GBRL. It translates
-// YAML-defined rules into optimized lookup structures, like tries for path
-// validation, and evaluates every intercepted syscall against these rules.
+// Package policy evaluates intercepted syscalls against YAML security rules.
 package policy
 
 import (
@@ -14,19 +12,13 @@ import (
 type Action int
 
 const (
-	// ActionAllow lets the syscall proceed normally.
 	ActionAllow Action = iota
-	// ActionKill terminates the tracee immediately via SIGKILL.
 	ActionKill
-	// ActionFreeze suspends the tracee to allow for manual inspection.
 	ActionFreeze
-	// ActionDeny blocks the syscall, forcing it to return an error like -EPERM.
 	ActionDeny
-	// ActionDump triggers a full memory dump for forensic analysis.
 	ActionDump
 )
 
-// String returns the human-readable name of the Action.
 func (a Action) String() string {
 	switch a {
 	case ActionAllow:

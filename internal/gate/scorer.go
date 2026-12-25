@@ -44,26 +44,13 @@ type Deduction struct {
 	Reason string    `json:"reason"`
 }
 
-// ScoreOptions configures threshold profile resolution and overrides for Score.
+// ScoreOptions configures threshold profile resolution and overrides.
 type ScoreOptions struct {
-	// Profile selects a named threshold profile from Policy (e.g. "default",
-	// "strict", "permissive", or a custom YAML profile). When empty, Strict or
-	// the policy's default_profile is used.
-	Profile string
-
-	// Strict selects the "strict" threshold profile when Profile is empty.
-	Strict bool
-
-	// MinScore overrides the selected profile's PASS cutoff when > 0
-	// (equivalent to --min-score).
-	MinScore int
-
-	// WarnScore overrides the selected profile's WARN cutoff when > 0.
+	Profile   string
+	Strict    bool
+	MinScore  int
 	WarnScore int
-
-	// Policy supplies YAML-loaded threshold profiles. When nil, built-in
-	// default profiles are used.
-	Policy *policy.Policy
+	Policy    *policy.Policy
 }
 
 // TrustReport holds the deterministic 0–100 Trust Score, letter grade (A–F),
@@ -83,8 +70,7 @@ func (r *Result) Score(opts ...ScoreOptions) (TrustReport, error) {
 	return Score(r.Features(), opts...)
 }
 
-// Score computes a deterministic 0–100 Trust Score, letter grade (A–F), and
-// PASS/WARN/BLOCK verdict from extracted BehavioralFeatures.
+// Score computes a 0–100 TrustReport from extracted BehavioralFeatures.
 func Score(f BehavioralFeatures, opts ...ScoreOptions) (TrustReport, error) {
 	var opt ScoreOptions
 	if len(opts) > 0 {

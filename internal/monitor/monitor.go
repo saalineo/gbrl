@@ -1,21 +1,4 @@
-// Package monitor provides the core ptrace-based syscall interception engine.
-// It manages the tracee's execution by trapping at every syscall boundary
-// (entry and exit) to inspect state, enforce policies, and perform memory
-// forensics.
-//
-// Syscall lifecycle:
-//
-//	Entry Stop: The tracee is halted before the kernel executes the syscall.
-//	            At this point, we can inspect and even modify arguments
-//	            (e.g., to redirect file paths or prevent TOCTOU races).
-//
-//	Exit Stop:  The tracee is halted after the kernel completes the syscall.
-//	            The return value is available in RAX, allowing us to log the
-//	            actual outcome or react to errors.
-//
-// We use PTRACE_O_TRACESYSGOOD to ensure that syscall-related stops are
-// clearly distinguishable from hardware exceptions and other signals by
-// having bit 7 set in the signal number (SIGTRAP | 0x80).
+// Package monitor implements the ptrace syscall interception loop.
 package monitor
 
 import (
@@ -180,8 +163,7 @@ type Config struct {
 func Run(cfg Config) error {
 	pid := cfg.PID
 
-	// Enable PTRACE_O_TRACESYSGOOD so syscall stops deliver SIGTRAP|0x80.
-	// This cleanly separates syscall boundaries from hardware faults.
+	// PTRACE_O_TRACESYSGOOD delivers syscall stops as SIGTRAP|0x80.
 	if err := unix.PtraceSetOptions(pid, unix.PTRACE_O_TRACESYSGOOD); err != nil {
 		return fmt.Errorf("PtraceSetOptions: %w", err)
 	}
@@ -218,7 +200,6 @@ func Run(cfg Config) error {
 		}
 
 		if ws.Exited() || ws.Signaled() {
-			// Tracee is gone — normal or abnormal termination.
 			cfg.Logger.Printf("tracee pid=%d exited code=%d signal=%v",
 				pid, ws.ExitStatus(), ws.Signal())
 			return nil
@@ -230,7 +211,6 @@ func Run(cfg Config) error {
 
 		sig := ws.StopSignal()
 
-		// syscall.SIGTRAP | 0x80 marks a clean syscall stop (PTRACE_O_TRACESYSGOOD).
 		if sig == syscall.SIGTRAP|0x80 {
 			var regs syscall.PtraceRegs
 			if err := syscall.PtraceGetRegs(pid, &regs); err != nil {
@@ -239,7 +219,6 @@ func Run(cfg Config) error {
 			}
 
 			if !inSyscall {
-				// --- SYSCALL ENTRY ---
 				inSyscall = true
 				if regs.Orig_rax == 60 || regs.Orig_rax == 231 { // SYS_EXIT, SYS_EXIT_GROUP
 					dumpOnce()
@@ -257,8 +236,7 @@ func Run(cfg Config) error {
 					return nil
 				}
 				if action == policy.ActionDeny {
-					// Overwrite syscall number with -1 (invalid) so the kernel
-					// returns -ENOSYS without executing anything.
+					// Invalid syscall number makes the kernel return -ENOSYS without running it.
 					name := syscallName(regs.Orig_rax)
 					regs.Orig_rax = ^uint64(0)
 					_ = syscall.PtraceSetRegs(pid, &regs)
@@ -269,7 +247,6 @@ func Run(cfg Config) error {
 					cfg.Logger.Printf("[FREEZE] pid=%d – high-entropy writes detected", pid)
 					fmt.Fprintf(os.Stderr,
 						"\n*** GBRL ALERT: possible ransomware activity in pid=%d — process frozen ***\n", pid)
-					// Park the child in stopped state indefinitely.
 					select {}
 				}
 				if action == policy.ActionDump {
@@ -283,21 +260,15 @@ func Run(cfg Config) error {
 					}(pid)
 				}
 			} else {
-				// --- SYSCALL EXIT ---
 				inSyscall = false
 				cfg.handleExit(pid, &regs)
 			}
 		} else {
-			// Forward any genuine signal (SIGSEGV, SIGTERM, etc.) to the tracee
-			// on the next loop iteration.
 			forwardSig = int(sig)
 		}
 	}
 }
 
-// handleEntry is called when the tracee stops at a syscall entry. It
-// reconstructs the syscall context, extracts any relevant arguments (like
-// file paths and network endpoints), and asks the policy engine for a decision.
 func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action {
 	now := time.Now()
 	nr := regs.Orig_rax
@@ -318,7 +289,6 @@ func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action 
 		DryRun:    cfg.DryRun,
 	}
 
-	// --- Memory Forensics & Metadata Extraction ---
 	switch nr {
 	case 2, 257: // open, openat
 		pathAddr := uintptr(regs.Rdi)
@@ -420,7 +390,6 @@ func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action 
 		cfg.Collector.Record(rec)
 	}
 
-	// Log the entry event to the ring buffer (non-blocking).
 	ev := telemetry.LogEvent{
 		Timestamp:    now,
 		PID:          pid,
@@ -434,7 +403,6 @@ func (cfg *Config) handleEntry(pid int, regs *syscall.PtraceRegs) policy.Action 
 		_ = cfg.RingBuf.Push(ev)
 	}
 
-	// Non-blocking send to the optional live-event channel.
 	if cfg.EventCh != nil {
 		select {
 		case cfg.EventCh <- ev:
@@ -500,10 +468,7 @@ func actionToDecision(a policy.Action) interceptor.PolicyDecision {
 	}
 }
 
-// handleExit captures the return value and logs it.
 func (cfg *Config) handleExit(pid int, regs *syscall.PtraceRegs) {
-	// RAX holds the syscall return value on exit.
-	// We update the last ring-buffer entry if possible; otherwise just log.
 	cfg.Logger.Printf("[EXIT] pid=%d %s → %d",
 		pid, syscallName(regs.Orig_rax), int64(regs.Rax))
 }

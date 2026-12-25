@@ -258,7 +258,6 @@ func TestRunForensicBundleOnBlockAndCleanPass(t *testing.T) {
 
 	dir := t.TempDir()
 
-	// 1. Clean plugin (PASS) should NOT create a forensic bundle or print report path.
 	cleanPath := filepath.Join(dir, "clean.wasm")
 	if err := os.WriteFile(cleanPath, buildMinimalWASM(), 0644); err != nil {
 		t.Fatalf("write clean wasm: %v", err)
@@ -272,8 +271,6 @@ func TestRunForensicBundleOnBlockAndCleanPass(t *testing.T) {
 		t.Fatalf("did not expect forensic report line for clean PASS:\n%s", stdout.String())
 	}
 
-	// 2. Malicious plugin accessing /etc/shadow with --min-score 90 (or strict) triggers
-	//    critical violation + forensic bundle under ~/.gbrl/reports/<sha256>/.
 	evilPath := filepath.Join(dir, "evil.wasm")
 	if err := os.WriteFile(evilPath, buildWASMPathOpen("/etc/shadow"), 0644); err != nil {
 		t.Fatalf("write evil wasm: %v", err)
@@ -304,7 +301,6 @@ func TestRunForensicBundleOnBlockAndCleanPass(t *testing.T) {
 		}
 	}
 
-	// 3. --json mode with BLOCK should emit valid JSON with forensic_report_path.
 	reportDir := t.TempDir()
 	stdout.Reset()
 	stderr.Reset()

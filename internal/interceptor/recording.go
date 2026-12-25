@@ -59,7 +59,6 @@ func (r *RecordingInterceptor) emit(rec CallRecord) PolicyDecision {
 	return rec.Decision
 }
 
-// OnOpenFile records and delegates path_open calls.
 func (r *RecordingInterceptor) OnOpenFile(path string, dirfd int32, oflags uint16) PolicyDecision {
 	decision := r.inner().OnOpenFile(path, dirfd, oflags)
 	return r.emit(CallRecord{
@@ -71,7 +70,6 @@ func (r *RecordingInterceptor) OnOpenFile(path string, dirfd int32, oflags uint1
 	})
 }
 
-// OnWriteBuffer records write size, computes Shannon entropy, and delegates fd_write calls.
 func (r *RecordingInterceptor) OnWriteBuffer(fd int32, buf []byte) PolicyDecision {
 	decision := r.inner().OnWriteBuffer(fd, buf)
 	h := heuristic.ShannonEntropy(buf)
@@ -87,7 +85,6 @@ func (r *RecordingInterceptor) OnWriteBuffer(fd int32, buf []byte) PolicyDecisio
 	})
 }
 
-// OnNetworkConnect records and delegates sock_connect calls.
 func (r *RecordingInterceptor) OnNetworkConnect(addr string, port uint16) PolicyDecision {
 	decision := r.inner().OnNetworkConnect(addr, port)
 	return r.emit(CallRecord{
@@ -99,7 +96,6 @@ func (r *RecordingInterceptor) OnNetworkConnect(addr string, port uint16) Policy
 	})
 }
 
-// OnExecve records and delegates proc_spawn/execve calls.
 func (r *RecordingInterceptor) OnExecve(path string, args []string) PolicyDecision {
 	decision := r.inner().OnExecve(path, args)
 	argsCopy := make([]string, len(args))
@@ -113,7 +109,6 @@ func (r *RecordingInterceptor) OnExecve(path string, args []string) PolicyDecisi
 	})
 }
 
-// OnRandomGet records and delegates random_get calls.
 func (r *RecordingInterceptor) OnRandomGet(buf []byte) PolicyDecision {
 	decision := r.inner().OnRandomGet(buf)
 	return r.emit(CallRecord{
@@ -124,7 +119,6 @@ func (r *RecordingInterceptor) OnRandomGet(buf []byte) PolicyDecision {
 	})
 }
 
-// OnClockGet records and delegates clock_time_get calls.
 func (r *RecordingInterceptor) OnClockGet(clockID uint32) PolicyDecision {
 	decision := r.inner().OnClockGet(clockID)
 	return r.emit(CallRecord{

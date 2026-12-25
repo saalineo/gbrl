@@ -48,27 +48,11 @@ const (
 
 // Config configures a Runner instance.
 type Config struct {
-	// Timeout bounds the execution duration of each probe run.
-	// Defaults to 5s when <= 0.
-	Timeout time.Duration
-
-	// MaxMemoryPages caps WASM linear memory in 64 KiB pages.
-	// Defaults to 256 (16 MiB) when 0.
-	MaxMemoryPages uint32
-
-	// Policy optionally overrides the default zero-side-effect probe policy.
-	Policy *policy.Policy
-
-	// Collector optionally captures normalized CallRecord events.
-	// When nil, a new telemetry.RecordingCollector is created per Run.
-	Collector *telemetry.RecordingCollector
-
-	// Logger receives monitor diagnostics during native probe runs.
-	// Defaults to a discard logger when nil.
-	Logger *log.Logger
-
-	// DisableNamespaces skips Linux namespace unsharing (mount/net/pid) for
-	// restricted environments where clone(CLONE_NEW*) is blocked.
+	Timeout           time.Duration
+	MaxMemoryPages    uint32 // 64 KiB pages; defaults to 256 (16 MiB)
+	Policy            *policy.Policy
+	Collector         *telemetry.RecordingCollector
+	Logger            *log.Logger
 	DisableNamespaces bool
 }
 
@@ -109,8 +93,7 @@ func NewRunner(cfg Config) *Runner {
 	return &Runner{cfg: cfg}
 }
 
-// DetectFormat inspects the magic bytes of path to determine whether it is a
-// WebAssembly module, an ELF binary, or a shebang script.
+// DetectFormat inspects magic bytes to classify path as WASM, ELF, or script.
 func DetectFormat(path string) (PluginFormat, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -145,9 +128,8 @@ func DetectFormat(path string) (PluginFormat, error) {
 	}
 }
 
-// DefaultProbePolicy returns a policy that denies destructive writes, network
-// egress, and subprocess escapes without killing the probe, so all attempted
-// intents are recorded.
+// DefaultProbePolicy denies destructive writes, network egress, and process
+// escapes without killing the probe so all attempted intents are recorded.
 func DefaultProbePolicy() (*policy.Policy, error) {
 	pol, err := policy.Load("")
 	if err != nil {
@@ -199,8 +181,7 @@ func DefaultProbePolicy() (*policy.Policy, error) {
 	return pol, nil
 }
 
-// Run inspects pluginPath, selects the appropriate sandbox engine, executes the
-// probe with zero host side-effects, and returns the recorded behavioral events.
+// Run executes pluginPath in an ephemeral sandbox and returns recorded events.
 func (r *Runner) Run(ctx context.Context, pluginPath string, args ...string) (*Result, error) {
 	format, err := DetectFormat(pluginPath)
 	if err != nil {
@@ -277,8 +258,7 @@ func (r *Runner) runWASM(
 		if err != nil {
 			return nil, fmt.Errorf("gate: default probe policy: %w", err)
 		}
-		// Deny all WASI path_open calls by default during probe runs while
-		// still recording the target path in telemetry.
+		// Deny WASI path_open during probe runs while still recording the target path.
 		pol.AddDenySyscall("SYS_OPENAT")
 	}
 

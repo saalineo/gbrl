@@ -1,6 +1,4 @@
-// Package memory provides process memory inspection and forensic dumping
-// facilities. It reads /proc/<pid>/maps to identify memory regions and uses
-// process_vm_readv to capture their contents for offline analysis.
+// Package memory provides /proc/<pid>/maps parsing and process_vm_readv dumps.
 package memory
 
 import (

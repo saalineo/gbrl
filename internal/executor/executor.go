@@ -1,6 +1,4 @@
-// Package executor handles the setup and lifecycle of WASM guest modules.
-// It wraps the wazero runtime, provides custom WASI implementations for
-// interception, and manages guest memory access.
+// Package executor runs WASM guest modules under wazero with WASI interception.
 package executor
 
 import (
@@ -79,7 +77,6 @@ func (g *GuestExecutor) Load(ctx context.Context, cfg GuestConfig) error {
 		WithCloseOnContextDone(true)
 	g.runtime = wazero.NewRuntimeWithConfig(g.ctx, runtimeConfig)
 
-	// Instantiate a custom WASI module with overridden functions.
 	builder := g.runtime.NewHostModuleBuilder("wasi_snapshot_preview1")
 	buildWASIWithOverrides(builder, g.intercept)
 	if _, err := builder.Instantiate(g.ctx); err != nil {
@@ -88,7 +85,6 @@ func (g *GuestExecutor) Load(ctx context.Context, cfg GuestConfig) error {
 		return fmt.Errorf("executor: instantiate WASI module: %w", err)
 	}
 
-	// Compile the guest WASM binary.
 	compiled, err := g.runtime.CompileModule(g.ctx, cfg.WASMBytes)
 	if err != nil {
 		g.runtime.Close(g.ctx)

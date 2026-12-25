@@ -90,7 +90,6 @@ func (r *RecordingInterceptor) evalAndRecord(
 	return decision
 }
 
-// OnOpenFile evaluates WASI path_open against the filesystem policy and logs it.
 func (r *RecordingInterceptor) OnOpenFile(path string, dirfd int32, oflags uint16) interceptor.PolicyDecision {
 	return r.evalAndRecord("SYS_OPENAT", path, false, interceptor.CallRecord{
 		Path: path,
@@ -98,7 +97,6 @@ func (r *RecordingInterceptor) OnOpenFile(path string, dirfd int32, oflags uint1
 	})
 }
 
-// OnWriteBuffer evaluates WASI fd_write with EntropyTracker and logs it.
 func (r *RecordingInterceptor) OnWriteBuffer(fd int32, buf []byte) interceptor.PolicyDecision {
 	h := heuristic.ShannonEntropy(buf)
 	threshold := heuristic.EntropyThreshold
@@ -121,7 +119,6 @@ func (r *RecordingInterceptor) OnWriteBuffer(fd int32, buf []byte) interceptor.P
 	})
 }
 
-// OnNetworkConnect evaluates WASI sock_connect and logs the target endpoint.
 func (r *RecordingInterceptor) OnNetworkConnect(addr string, port uint16) interceptor.PolicyDecision {
 	return r.evalAndRecord("SYS_CONNECT", "", false, interceptor.CallRecord{
 		Addr: addr,
@@ -129,7 +126,6 @@ func (r *RecordingInterceptor) OnNetworkConnect(addr string, port uint16) interc
 	})
 }
 
-// OnExecve evaluates WASI proc_spawn/execve and logs the target binary and args.
 func (r *RecordingInterceptor) OnExecve(path string, args []string) interceptor.PolicyDecision {
 	argsCopy := make([]string, len(args))
 	copy(argsCopy, args)
@@ -139,14 +135,12 @@ func (r *RecordingInterceptor) OnExecve(path string, args []string) interceptor.
 	})
 }
 
-// OnRandomGet evaluates WASI random_get and logs the requested byte count.
 func (r *RecordingInterceptor) OnRandomGet(buf []byte) interceptor.PolicyDecision {
 	return r.evalAndRecord("SYS_GETRANDOM", "", false, interceptor.CallRecord{
 		DataSize: len(buf),
 	})
 }
 
-// OnClockGet evaluates WASI clock_time_get and logs the clock ID.
 func (r *RecordingInterceptor) OnClockGet(clockID uint32) interceptor.PolicyDecision {
 	return r.evalAndRecord("SYS_CLOCK_GETTIME", "", false, interceptor.CallRecord{
 		ClockID: clockID,

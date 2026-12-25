@@ -29,32 +29,15 @@ const (
 	trustBarWidth     = 20
 )
 
-// RenderOptions configures terminal and JSON rendering.
+// RenderOptions configures terminal and JSON output.
 type RenderOptions struct {
-	// JSON selects machine-readable JSON output instead of the terminal label.
-	JSON bool
-
-	// NoColor disables ANSI color escape sequences regardless of terminal state.
-	NoColor bool
-
-	// ForceColor enables ANSI color escape sequences for non-TTY writers
-	// unless disabled by NoColor or a non-empty NO_COLOR environment variable.
-	ForceColor bool
-
-	// ASCII uses plain ASCII box-drawing characters (+, -, |) instead of Unicode.
-	ASCII bool
-
-	// Width sets the target total width of the terminal box (default 80, min 60).
-	Width int
-
-	// IncludeRawEvents includes individual recorded CallRecord events inside
-	// SyscallSummary.Events when rendering JSON.
-	IncludeRawEvents bool
-
-	// Syscalls optionally supplies a pre-computed raw syscall summary.
-	Syscalls *SyscallSummary
-
-	// ForensicReportPath optionally records the saved forensic bundle path for JSON output.
+	JSON               bool
+	NoColor            bool
+	ForceColor         bool
+	ASCII              bool
+	Width              int
+	IncludeRawEvents   bool
+	Syscalls           *SyscallSummary
 	ForensicReportPath string
 }
 
@@ -114,8 +97,7 @@ type JSONReport struct {
 	SyscallSummary     SyscallSummary `json:"syscall_summary"`
 }
 
-// ExitCodeForVerdict maps a Trust Score Verdict to its deterministic exit code:
-// PASS -> 0, WARN -> 2, BLOCK -> 3, unknown -> 1.
+// ExitCodeForVerdict maps PASS->0, WARN->2, BLOCK->3, unknown->1.
 func ExitCodeForVerdict(v Verdict) int {
 	switch v {
 	case VerdictPass:
@@ -129,8 +111,7 @@ func ExitCodeForVerdict(v Verdict) int {
 	}
 }
 
-// ExitCode returns ExitError (1) when err is non-nil, and otherwise delegates
-// to ExitCodeForVerdict.
+// ExitCode returns ExitError when err != nil, or maps the verdict.
 func ExitCode(v Verdict, err error) int {
 	if err != nil {
 		return ExitError
@@ -159,8 +140,7 @@ func SummarizeSyscalls(res *Result, includeRawEvents bool) SyscallSummary {
 	return summary
 }
 
-// SummarizeEvents aggregates a slice of CallRecord events into a deterministic
-// SyscallSummary.
+// SummarizeEvents aggregates CallRecords into a SyscallSummary.
 func SummarizeEvents(events []interceptor.CallRecord, includeRawEvents bool) SyscallSummary {
 	summary := emptySyscallSummary()
 	summary.TotalEvents = len(events)
@@ -288,8 +268,7 @@ func eventTarget(ev interceptor.CallRecord) string {
 	return ""
 }
 
-// BuildJSONReport assembles the machine-readable JSONReport containing the full
-// NutritionLabel, TrustScore, raw SyscallSummary, and deterministic ExitCode.
+// BuildJSONReport assembles the JSONReport for --json mode.
 func BuildJSONReport(label NutritionLabel, res *Result, opts ...RenderOptions) JSONReport {
 	var opt RenderOptions
 	if len(opts) > 0 {
@@ -347,8 +326,7 @@ func normalizeSummaryForJSON(s SyscallSummary) SyscallSummary {
 	return s
 }
 
-// Render writes either JSON (when opt.JSON is true) or the box-drawn terminal
-// Nutrition Label to w.
+// Render writes JSON or the terminal box-drawn Nutrition Label to w.
 func Render(w io.Writer, label NutritionLabel, res *Result, opts ...RenderOptions) error {
 	var opt RenderOptions
 	if len(opts) > 0 {
@@ -364,8 +342,7 @@ func Render(w io.Writer, label NutritionLabel, res *Result, opts ...RenderOption
 	return RenderTerminal(w, label, opt)
 }
 
-// RenderResult generates a NutritionLabel from Result, renders it according to
-// renderOpts, and returns the label alongside its deterministic exit code.
+// Render computes the NutritionLabel, renders it to w, and returns its exit code.
 func (r *Result) Render(w io.Writer, labelOpts LabelOptions, renderOpts ...RenderOptions) (NutritionLabel, int, error) {
 	if r == nil {
 		return NutritionLabel{}, ExitError, fmt.Errorf("gate: nil result")
@@ -380,8 +357,7 @@ func (r *Result) Render(w io.Writer, labelOpts LabelOptions, renderOpts ...Rende
 	return label, label.ExitCode(), nil
 }
 
-// RenderJSON encodes the full NutritionLabel, TrustScore, and raw SyscallSummary
-// as indented JSON to w.
+// RenderJSON encodes the full report as indented JSON to w.
 func RenderJSON(w io.Writer, label NutritionLabel, res *Result, opts ...RenderOptions) error {
 	if w == nil {
 		return fmt.Errorf("gate: nil output writer")
@@ -403,8 +379,7 @@ func FormatTerminal(label NutritionLabel, opts ...RenderOptions) string {
 	return b.String()
 }
 
-// RenderTerminal writes a high-contrast ASCII/Unicode box-drawn Behavioral
-// Nutrition Label to w, color-coded by severity with NO_COLOR support.
+// RenderTerminal writes the box-drawn Behavioral Nutrition Label to w.
 func RenderTerminal(w io.Writer, label NutritionLabel, opts ...RenderOptions) error {
 	if w == nil {
 		return fmt.Errorf("gate: nil output writer")
@@ -452,7 +427,6 @@ func RenderTerminal(w io.Writer, label NutritionLabel, opts ...RenderOptions) er
 		b.WriteByte('\n')
 	}
 
-	// Top title bar.
 	writeBorder(g.topLeft, g.horiz, g.topRight)
 	titleLeft := pal.bold + "BEHAVIORAL NUTRITION LABEL" + pal.reset
 	badgeText := fmt.Sprintf("[%s] %d/100", verdictLabel(label.Trust.Verdict), label.Trust.Score)
@@ -464,7 +438,6 @@ func RenderTerminal(w io.Writer, label NutritionLabel, opts ...RenderOptions) er
 	writeLine(titleLeft + strings.Repeat(" ", gap) + titleRight)
 	writeBorder(g.dblLeft, g.dblHoriz, g.dblRight)
 
-	// Header metadata.
 	pluginName := sanitizeText(label.Header.PluginName)
 	if pluginName == "" {
 		pluginName = "(unknown)"
@@ -493,7 +466,6 @@ func RenderTerminal(w io.Writer, label NutritionLabel, opts ...RenderOptions) er
 		writeKeyValueLines(writeLine, "Timings  : ", timingsStr, innerWidth, opt.ASCII)
 	}
 
-	// Trust score bar + cutoffs.
 	profile := sanitizeText(label.Trust.Profile)
 	if profile == "" {
 		profile = "default"
@@ -528,7 +500,6 @@ func RenderTerminal(w io.Writer, label NutritionLabel, opts ...RenderOptions) er
 		writeKeyValueLines(writeLine, "Syscalls : ", sysVal, innerWidth, opt.ASCII)
 	}
 
-	// Nutrition Facts table.
 	writeBorder(g.midLeft, g.horiz, g.midRight)
 	writeLine(pal.bold + "NUTRITION FACTS" + pal.reset)
 
@@ -590,7 +561,6 @@ func RenderTerminal(w io.Writer, label NutritionLabel, opts ...RenderOptions) er
 		}
 	}
 
-	// Risk Deductions section.
 	writeBorder(g.midLeft, g.horiz, g.midRight)
 	writeLine(pal.bold + "RISK DEDUCTIONS" + pal.reset)
 	if len(label.Trust.Deductions) == 0 {
@@ -620,7 +590,6 @@ func RenderTerminal(w io.Writer, label NutritionLabel, opts ...RenderOptions) er
 		}
 	}
 
-	// Declared vs. Observed Diff section (when a manifest was provided).
 	if label.DeclaredVsObserved != nil {
 		writeBorder(g.midLeft, g.horiz, g.midRight)
 		writeLine(pal.bold + "DECLARED VS. OBSERVED" + pal.reset)

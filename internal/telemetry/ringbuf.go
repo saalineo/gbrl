@@ -1,7 +1,4 @@
-// Package telemetry implements a lock-free, single-producer single-consumer (SPSC)
-// ring buffer for non-blocking event logging. It minimizes latency in the hot
-// ptrace path by avoiding mutex serialization between tracee threads and
-// the telemetry drainer.
+// Package telemetry implements a lock-free SPSC ring buffer for non-blocking logging.
 package telemetry
 
 import (
