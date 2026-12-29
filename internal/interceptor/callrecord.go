@@ -1,9 +1,6 @@
 package interceptor
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
 // EventCategory classifies behavioral telemetry into normalized security domains.
 type EventCategory string
@@ -72,64 +69,6 @@ type CallRecord struct {
 	Decision      PolicyDecision
 	DryRun        bool
 	Attrs         map[string]string
-}
-
-const redactedPlaceholder = "[REDACTED]"
-
-var sensitiveArgKeys = []string{
-	"token",
-	"secret",
-	"password",
-	"passwd",
-	"api_key",
-	"apikey",
-	"api-key",
-	"auth",
-	"credential",
-	"bearer",
-	"private_key",
-	"private-key",
-}
-
-func isSensitiveKey(k string) bool {
-	lower := strings.ToLower(strings.TrimLeft(k, "-"))
-	for _, needle := range sensitiveArgKeys {
-		if strings.Contains(lower, needle) {
-			return true
-		}
-	}
-	return false
-}
-
-// RedactArgs returns a copy of args with values for secret-like flags and
-// KEY=VALUE pairs replaced by "[REDACTED]".
-func RedactArgs(args []string) []string {
-	if len(args) == 0 {
-		return nil
-	}
-	out := make([]string, len(args))
-	redactNext := false
-	for i, arg := range args {
-		if redactNext {
-			out[i] = redactedPlaceholder
-			redactNext = false
-			continue
-		}
-		if idx := strings.IndexByte(arg, '='); idx > 0 {
-			key := arg[:idx]
-			if isSensitiveKey(key) {
-				out[i] = key + "=" + redactedPlaceholder
-				continue
-			}
-		}
-		if strings.HasPrefix(arg, "-") && isSensitiveKey(arg) {
-			out[i] = arg
-			redactNext = true
-			continue
-		}
-		out[i] = arg
-	}
-	return out
 }
 
 // Normalize returns a copy of CallRecord with SchemaVersion, Type, Category,
