@@ -2,7 +2,10 @@ package interceptor_test
 
 import (
 	"crypto/rand"
+	"encoding/json"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/local/gbrl/internal/interceptor"
 )
@@ -177,30 +180,87 @@ func TestCallRecordV2_NormalizeAndBackwardsCompatibility(t *testing.T) {
 	}
 
 	// Explicit SchemaVersion and v2 fields must be preserved.
+	start := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	v2 := interceptor.CallRecord{
 		SchemaVersion: 2,
+		SessionID:     "sess-abc123",
 		Seq:           7,
+		Timestamp:     start.Add(time.Second),
+		StartTime:     start,
 		Engine:        interceptor.EngineEBPF,
+		Source:        "tracepoint/syscalls/sys_enter_write",
 		PID:           200,
 		PPID:          1,
 		TID:           201,
 		Comm:          "worker",
+		Exe:           "/usr/local/bin/worker",
+		ExeHash:       "sha256:deadbeef",
+		ResourceClass: "secret_file",
 		Type:          "fd_write",
 		HighEntropy:   true,
 		Flags:         0x42,
-		RetVal:        512,
+		Result:        512,
 		Errno:         0,
 		DurationNS:    1500,
+		Args:          []string{"worker", "--token=supersecret", "--mode", "fast"},
 		Attrs:         map[string]string{"decoy": "true"},
 	}.Normalize()
 
-	if v2.SchemaVersion != 2 || v2.Seq != 7 || v2.PPID != 1 || v2.TID != 201 || v2.Comm != "worker" {
-		t.Fatalf("v2 metadata lost during Normalize: %+v", v2)
+	if v2.SchemaVersion != 2 || v2.SessionID != "sess-abc123" || v2.Seq != 7 {
+		t.Fatalf("v2 header metadata lost: %+v", v2)
+	}
+	if v2.PPID != 1 || v2.TID != 201 || v2.Comm != "worker" || v2.Exe != "/usr/local/bin/worker" || v2.ExeHash != "sha256:deadbeef" {
+		t.Fatalf("v2 process metadata lost: %+v", v2)
+	}
+	if v2.ResourceClass != "secret_file" || v2.Result != 512 || v2.Source == "" || !v2.StartTime.Equal(start) {
+		t.Fatalf("v2 resource/result/source metadata lost: %+v", v2)
 	}
 	if v2.Type != "write" || v2.Category != interceptor.CategoryEntropyCrypto {
 		t.Fatalf("v2 Type/Category = %q/%q, want write/entropy_crypto", v2.Type, v2.Category)
 	}
+	wantRedacted := []string{"worker", "--token=[REDACTED]", "--mode", "fast"}
+	if !reflect.DeepEqual(v2.RedactedArgv, wantRedacted) {
+		t.Fatalf("RedactedArgv = %v, want %v", v2.RedactedArgv, wantRedacted)
+	}
 	if v2.Attrs["decoy"] != "true" {
 		t.Fatalf("v2 Attrs lost: %+v", v2.Attrs)
+	}
+
+	// JSON round-trip serialization must preserve all v1 and v2 fields.
+	data, err := json.Marshal(v2)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	var decoded interceptor.CallRecord
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if !reflect.DeepEqual(decoded, v2) {
+		t.Fatalf("JSON round-trip mismatch:\ngot:  %+v\nwant: %+v", decoded, v2)
+	}
+}
+
+func TestRedactArgs(t *testing.T) {
+	if got := interceptor.RedactArgs(nil); got != nil {
+		t.Fatalf("RedactArgs(nil) = %v, want nil", got)
+	}
+
+	in := []string{
+		"/usr/bin/curl",
+		"--token", "tok_123",
+		"--password=hunter2",
+		"API_KEY=secret_val",
+		"-H", "Accept: application/json",
+	}
+	want := []string{
+		"/usr/bin/curl",
+		"--token", "[REDACTED]",
+		"--password=[REDACTED]",
+		"API_KEY=[REDACTED]",
+		"-H", "Accept: application/json",
+	}
+	got := interceptor.RedactArgs(in)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("RedactArgs() = %v, want %v", got, want)
 	}
 }

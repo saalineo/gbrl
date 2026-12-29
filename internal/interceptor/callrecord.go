@@ -1,6 +1,9 @@
 package interceptor
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // EventCategory classifies behavioral telemetry into normalized security domains.
 type EventCategory string
@@ -36,27 +39,34 @@ const CallRecordSchemaVersion = 2
 // (such as gbrl-gate) continue to work without modification.
 type CallRecord struct {
 	SchemaVersion int
+	SessionID     string
 	Seq           uint64
 	Timestamp     time.Time
+	StartTime     time.Time
 	Engine        EngineType
+	Source        string
 	PID           int32
 	PPID          int32
 	TID           int32
 	Comm          string
+	Exe           string
+	ExeHash       string
 	Category      EventCategory
+	ResourceClass string
 	Type          string
 	SyscallNr     uint64
 	Path          string
 	FD            int32
 	Flags         uint64
 	DataSize      int
-	RetVal        int64
+	Result        int64
 	Errno         int32
 	DurationNS    uint64
 	Addr          string
 	Port          uint16
 	ClockID       uint32
 	Args          []string
+	RedactedArgv  []string
 	Entropy       float64
 	HighEntropy   bool
 	Decision      PolicyDecision
@@ -64,8 +74,66 @@ type CallRecord struct {
 	Attrs         map[string]string
 }
 
-// Normalize returns a copy of CallRecord with SchemaVersion, Type, and Category
-// populated when unset.
+const redactedPlaceholder = "[REDACTED]"
+
+var sensitiveArgKeys = []string{
+	"token",
+	"secret",
+	"password",
+	"passwd",
+	"api_key",
+	"apikey",
+	"api-key",
+	"auth",
+	"credential",
+	"bearer",
+	"private_key",
+	"private-key",
+}
+
+func isSensitiveKey(k string) bool {
+	lower := strings.ToLower(strings.TrimLeft(k, "-"))
+	for _, needle := range sensitiveArgKeys {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// RedactArgs returns a copy of args with values for secret-like flags and
+// KEY=VALUE pairs replaced by "[REDACTED]".
+func RedactArgs(args []string) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]string, len(args))
+	redactNext := false
+	for i, arg := range args {
+		if redactNext {
+			out[i] = redactedPlaceholder
+			redactNext = false
+			continue
+		}
+		if idx := strings.IndexByte(arg, '='); idx > 0 {
+			key := arg[:idx]
+			if isSensitiveKey(key) {
+				out[i] = key + "=" + redactedPlaceholder
+				continue
+			}
+		}
+		if strings.HasPrefix(arg, "-") && isSensitiveKey(arg) {
+			out[i] = arg
+			redactNext = true
+			continue
+		}
+		out[i] = arg
+	}
+	return out
+}
+
+// Normalize returns a copy of CallRecord with SchemaVersion, Type, Category,
+// and RedactedArgv populated when unset.
 func (r CallRecord) Normalize() CallRecord {
 	if r.SchemaVersion == 0 {
 		r.SchemaVersion = CallRecordSchemaVersion
@@ -75,6 +143,9 @@ func (r CallRecord) Normalize() CallRecord {
 	}
 	if r.Category == "" {
 		r.Category = NormalizeCategory(r.Type, r.HighEntropy)
+	}
+	if len(r.Args) > 0 && len(r.RedactedArgv) == 0 {
+		r.RedactedArgv = RedactArgs(r.Args)
 	}
 	return r
 }
