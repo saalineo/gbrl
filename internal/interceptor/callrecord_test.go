@@ -156,3 +156,51 @@ func TestRecordingInterceptor_DryRunAndCategories(t *testing.T) {
 		t.Errorf("clock_time_get record mismatch: %+v", rec.records[6])
 	}
 }
+
+func TestCallRecordV2_NormalizeAndBackwardsCompatibility(t *testing.T) {
+	// v1-style struct literal without v2 fields must normalize cleanly.
+	v1 := interceptor.CallRecord{
+		Engine: interceptor.EnginePtrace,
+		PID:    100,
+		Type:   "SYS_OPENAT",
+		Path:   "/tmp/data.txt",
+	}.Normalize()
+
+	if v1.SchemaVersion != interceptor.CallRecordSchemaVersion {
+		t.Fatalf("SchemaVersion = %d, want %d", v1.SchemaVersion, interceptor.CallRecordSchemaVersion)
+	}
+	if v1.Type != "openat" {
+		t.Fatalf("Type = %q, want %q", v1.Type, "openat")
+	}
+	if v1.Category != interceptor.CategoryFilesystem {
+		t.Fatalf("Category = %q, want %q", v1.Category, interceptor.CategoryFilesystem)
+	}
+
+	// Explicit SchemaVersion and v2 fields must be preserved.
+	v2 := interceptor.CallRecord{
+		SchemaVersion: 2,
+		Seq:           7,
+		Engine:        interceptor.EngineEBPF,
+		PID:           200,
+		PPID:          1,
+		TID:           201,
+		Comm:          "worker",
+		Type:          "fd_write",
+		HighEntropy:   true,
+		Flags:         0x42,
+		RetVal:        512,
+		Errno:         0,
+		DurationNS:    1500,
+		Attrs:         map[string]string{"decoy": "true"},
+	}.Normalize()
+
+	if v2.SchemaVersion != 2 || v2.Seq != 7 || v2.PPID != 1 || v2.TID != 201 || v2.Comm != "worker" {
+		t.Fatalf("v2 metadata lost during Normalize: %+v", v2)
+	}
+	if v2.Type != "write" || v2.Category != interceptor.CategoryEntropyCrypto {
+		t.Fatalf("v2 Type/Category = %q/%q, want write/entropy_crypto", v2.Type, v2.Category)
+	}
+	if v2.Attrs["decoy"] != "true" {
+		t.Fatalf("v2 Attrs lost: %+v", v2.Attrs)
+	}
+}

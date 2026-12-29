@@ -14,34 +14,69 @@ const (
 	CategoryUnknown       EventCategory = "unknown"
 )
 
-// EngineType identifies which execution engine emitted the CallRecord.
+// EngineType identifies which execution engine or capture backend emitted the CallRecord.
 type EngineType string
 
 const (
-	EngineWASM   EngineType = "wasm"
-	EnginePtrace EngineType = "ptrace"
+	EngineWASM     EngineType = "wasm"
+	EnginePtrace   EngineType = "ptrace"
+	EngineEBPF     EngineType = "ebpf"
+	EngineFSEvents EngineType = "fsevents"
+	EngineETW      EngineType = "etw"
+	EngineMock     EngineType = "mock"
 )
 
-// CallRecord is the unified behavioral telemetry event emitted by both the
-// WASM/WASI and Linux ptrace engines.
+// CallRecordSchemaVersion is the current schema version for CallRecord.
+const CallRecordSchemaVersion = 2
+
+// CallRecord is the unified behavioral telemetry event emitted by execution
+// engines and OS-agnostic capture backends.
+//
+// v2 fields are strictly additive so existing v1 producers and consumers
+// (such as gbrl-gate) continue to work without modification.
 type CallRecord struct {
-	Timestamp   time.Time
-	Engine      EngineType
-	PID         int32
-	Category    EventCategory
-	Type        string
-	SyscallNr   uint64
-	Path        string
-	FD          int32
-	DataSize    int
-	Addr        string
-	Port        uint16
-	ClockID     uint32
-	Args        []string
-	Entropy     float64
-	HighEntropy bool
-	Decision    PolicyDecision
-	DryRun      bool
+	SchemaVersion int
+	Seq           uint64
+	Timestamp     time.Time
+	Engine        EngineType
+	PID           int32
+	PPID          int32
+	TID           int32
+	Comm          string
+	Category      EventCategory
+	Type          string
+	SyscallNr     uint64
+	Path          string
+	FD            int32
+	Flags         uint64
+	DataSize      int
+	RetVal        int64
+	Errno         int32
+	DurationNS    uint64
+	Addr          string
+	Port          uint16
+	ClockID       uint32
+	Args          []string
+	Entropy       float64
+	HighEntropy   bool
+	Decision      PolicyDecision
+	DryRun        bool
+	Attrs         map[string]string
+}
+
+// Normalize returns a copy of CallRecord with SchemaVersion, Type, and Category
+// populated when unset.
+func (r CallRecord) Normalize() CallRecord {
+	if r.SchemaVersion == 0 {
+		r.SchemaVersion = CallRecordSchemaVersion
+	}
+	if r.Type != "" {
+		r.Type = NormalizeEventName(r.Type)
+	}
+	if r.Category == "" {
+		r.Category = NormalizeCategory(r.Type, r.HighEntropy)
+	}
+	return r
 }
 
 // Recorder receives normalized CallRecord events without blocking execution.
