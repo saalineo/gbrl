@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,18 +41,32 @@ func (b *mockBackend) Start(_ context.Context, _ capture.LaunchSpec) (capture.Se
 	return &mockSession{events: ch}, nil
 }
 
-func TestRunWithBackend_Preflight(t *testing.T) {
+func TestHelpListsAllSubcommands(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"-preflight"}, &stdout, &stderr)
+	code := runCLI([]string{"--help"}, noopBackend{}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, sub := range []string{"run", "report", "doctor", "profile", "__init"} {
+		if !strings.Contains(out, sub) {
+			t.Errorf("--help output missing subcommand %q:\n%s", sub, out)
+		}
+	}
+}
+
+func TestDoctorSubcommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"doctor"}, noopBackend{}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "fs=blind") {
-		t.Fatalf("unexpected preflight output: %q", stdout.String())
+		t.Fatalf("unexpected doctor output: %q", stdout.String())
 	}
 }
 
-func TestRunWithBackend_JSONSession(t *testing.T) {
+func TestRunSubcommand_JSON(t *testing.T) {
 	backend := &mockBackend{
 		caps: capture.Capabilities{"fs": capture.SignalFull, "net": capture.SignalPartial},
 		recs: []interceptor.CallRecord{
@@ -59,7 +75,7 @@ func TestRunWithBackend_JSONSession(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	code := runWithBackend([]string{"-json", "-decoy", "/tmp/decoy.txt", "/bin/echo", "hi"}, backend, nil, &stdout, &stderr)
+	code := runCLI([]string{"run", "-json", "-decoy", "/tmp/decoy.txt", "/bin/echo", "hi"}, backend, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
 	}
@@ -73,9 +89,43 @@ func TestRunWithBackend_JSONSession(t *testing.T) {
 	}
 }
 
-func TestRun_MissingCommand(t *testing.T) {
+func TestReportAndProfileSubcommands(t *testing.T) {
+	dir := t.TempDir()
+	reportPath := filepath.Join(dir, "session.json")
+	payload, err := json.Marshal(session.Summary{
+		Capabilities: capture.Capabilities{"fs": capture.SignalFull},
+		Events:       []interceptor.CallRecord{{Type: "openat", Path: "/tmp/a"}},
+		Lost:         2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reportPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	var stdout, stderr bytes.Buffer
-	if code := run(nil, &stdout, &stderr); code != 1 {
+	if code := runCLI([]string{"report", "-in", reportPath}, noopBackend{}, &stdout, &stderr); code != 0 {
+		t.Fatalf("report exit code = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "events: 1, lost: 2") {
+		t.Fatalf("unexpected report output: %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	rulesPath := filepath.Join("..", "..", "rules", "classes.yaml")
+	if code := runCLI([]string{"profile", "-rules", rulesPath}, noopBackend{}, &stdout, &stderr); code != 0 {
+		t.Fatalf("profile exit code = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "valid: true") {
+		t.Fatalf("unexpected profile output: %q", stdout.String())
+	}
+}
+
+func TestUnknownSubcommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"nope"}, noopBackend{}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
 }

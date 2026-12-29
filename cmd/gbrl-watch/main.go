@@ -1,28 +1,21 @@
-// Command gbrl-watch is the CLI entrypoint for running a capture.Backend
-// session against a target command and reporting behavioral telemetry.
+// Command gbrl-watch is the CLI entrypoint for running behavioral capture
+// sessions, inspecting host capabilities, and reporting session telemetry.
 //
 // Usage:
 //
-//	gbrl-watch [flags] <command> [args...]
+//	gbrl-watch <subcommand> [flags] [args...]
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/local/gbrl/internal/capture"
-	"github.com/local/gbrl/internal/interceptor"
-	"github.com/local/gbrl/internal/session"
 )
-
-const defaultWatchTimeout = 10 * time.Second
 
 type noopBackend struct{}
 
@@ -51,93 +44,46 @@ func (s *stringSliceFlag) Set(v string) error {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runCLI(os.Args[1:], noopBackend{}, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	return runWithBackend(args, noopBackend{}, nil, stdout, stderr)
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: gbrl-watch <subcommand> [flags] [args...]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  run       Launch and monitor a command in a capture session")
+	fmt.Fprintln(w, "  report    Summarize a recorded capture session JSON file")
+	fmt.Fprintln(w, "  doctor    Check host capture capabilities and preflight status")
+	fmt.Fprintln(w, "  profile   Inspect or validate watch profiles and taxonomy rules")
+	fmt.Fprintln(w, "  __init    Internal target launch trampoline")
 }
 
-func runWithBackend(
-	args []string,
-	backend capture.Backend,
-	recorder interceptor.Recorder,
-	stdout, stderr io.Writer,
-) int {
-	fs := flag.NewFlagSet("gbrl-watch", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-
-	var (
-		profile   string
-		workDir   string
-		timeout   time.Duration
-		jsonOut   bool
-		preflight bool
-		decoys    stringSliceFlag
-	)
-
-	fs.StringVar(&profile, "profile", "default", "policy or watch profile name")
-	fs.StringVar(&workDir, "workdir", "", "working directory for target command")
-	fs.DurationVar(&timeout, "timeout", defaultWatchTimeout, "maximum watch duration")
-	fs.BoolVar(&jsonOut, "json", false, "emit machine-readable JSON output")
-	fs.BoolVar(&preflight, "preflight", false, "print backend capabilities and exit")
-	fs.Var(&decoys, "decoy", "decoy file path (repeatable or comma-separated)")
-
-	if err := fs.Parse(args); err != nil {
+func runCLI(args []string, backend capture.Backend, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printUsage(stderr)
 		return 1
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
+	sub := args[0]
+	rest := args[1:]
 
-	if preflight {
-		caps, err := backend.Preflight(ctx)
-		if err != nil {
-			fmt.Fprintf(stderr, "gbrl-watch: preflight failed: %v\n", err)
-			return 1
-		}
-		if jsonOut {
-			_ = json.NewEncoder(stdout).Encode(map[string]any{"capabilities": caps})
-		} else {
-			fmt.Fprintf(stdout, "capabilities: %s\n", caps.String())
-		}
+	switch sub {
+	case "-h", "--help", "help":
+		printUsage(stdout)
 		return 0
-	}
-
-	rest := fs.Args()
-	if len(rest) == 0 {
-		fmt.Fprintln(stderr, "gbrl-watch: missing target command (use --preflight or pass <command> [args...])")
+	case "run":
+		return runCmd(rest, backend, nil, stdout, stderr)
+	case "report":
+		return reportCmd(rest, stdout, stderr)
+	case "doctor":
+		return doctorCmd(rest, backend, stdout, stderr)
+	case "profile":
+		return profileCmd(rest, stdout, stderr)
+	case "__init":
+		return initCmd(rest, stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "gbrl-watch: unknown subcommand %q\n\n", sub)
+		printUsage(stderr)
 		return 1
 	}
-
-	spec := capture.LaunchSpec{
-		Command: rest[0],
-		Args:    rest[1:],
-		WorkDir: workDir,
-		Env:     os.Environ(),
-		Profile: profile,
-		Decoys:  decoys,
-	}
-
-	mgr := &session.Manager{
-		Backend:  backend,
-		Recorder: recorder,
-	}
-	sum, err := mgr.Run(ctx, spec)
-	if err != nil {
-		fmt.Fprintf(stderr, "gbrl-watch: %v\n", err)
-		return 1
-	}
-
-	if jsonOut {
-		if err := json.NewEncoder(stdout).Encode(sum); err != nil {
-			fmt.Fprintf(stderr, "gbrl-watch: encode json: %v\n", err)
-			return 1
-		}
-		return 0
-	}
-
-	fmt.Fprintf(stdout, "capabilities: %s\n", sum.Capabilities.String())
-	fmt.Fprintf(stdout, "events: %d, lost: %d, duration: %s\n", len(sum.Events), sum.Lost, sum.Duration.Round(time.Millisecond))
-	return 0
 }

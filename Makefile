@@ -1,8 +1,9 @@
-BINARY      := gbrl-tui
-GATE_BINARY := gbrl-gate
-BUILD_DIR   := ./bin
+BINARY       := gbrl-tui
+GATE_BINARY  := gbrl-gate
+WATCH_BINARY := gbrl-watch
+BUILD_DIR    := ./bin
 
-.PHONY: all build build-gate test bench clean run
+.PHONY: all build build-gate build-watch test bench clean run
 
 all: build
 
@@ -16,6 +17,11 @@ build-gate:
 	@mkdir -p $(BUILD_DIR)
 	go build -o $(BUILD_DIR)/$(GATE_BINARY) ./cmd/gbrl-gate
 	@echo "Built $(BUILD_DIR)/$(GATE_BINARY)"
+
+build-watch:
+	@mkdir -p $(BUILD_DIR)
+	go build -o $(BUILD_DIR)/$(WATCH_BINARY) ./cmd/gbrl-watch
+	@echo "Built $(BUILD_DIR)/$(WATCH_BINARY)"
 
 test:
 	go test -race -v ./internal/...
