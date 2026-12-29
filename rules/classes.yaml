@@ -1,0 +1,102 @@
+version: 1
+classes:
+  - name: device_id
+    prefixes:
+      - /etc/machine-id
+      - /var/lib/dbus/machine-id
+      - /sys/class/dmi/id/product_uuid
+      - /sys/devices/virtual/dmi/id/product_uuid
+      - /proc/sys/kernel/random/boot_id
+
+  - name: mac
+    globs:
+      - /sys/class/net/*/address
+      - /sys/devices/*/*/net/*/address
+
+  - name: hardware
+    prefixes:
+      - /proc/cpuinfo
+      - /proc/meminfo
+      - /sys/class/dmi/id/
+      - /sys/devices/virtual/dmi/id/
+      - /sys/block/
+      - /dev/disk/by-id/
+
+  - name: local_ports
+    prefixes:
+      - /proc/net/tcp
+      - /proc/net/tcp6
+      - /proc/net/udp
+      - /proc/net/udp6
+      - /proc/net/unix
+
+  - name: network_if
+    prefixes:
+      - /etc/hosts
+      - /etc/resolv.conf
+      - /etc/hostname
+      - /proc/net/dev
+      - /proc/net/route
+      - /sys/class/net/
+
+  - name: credential
+    prefixes:
+      - ~/.ssh/
+      - ~/.aws/
+      - ~/.gnupg/
+      - /root/.ssh/
+      - /etc/shadow
+      - /etc/gshadow
+    globs:
+      - /home/*/.ssh/*
+      - /home/*/.aws/*
+      - /home/*/.gnupg/*
+
+  - name: browser_store
+    prefixes:
+      - ~/.config/google-chrome/
+      - ~/.config/chromium/
+      - ~/.mozilla/firefox/
+    globs:
+      - /home/*/.config/google-chrome/*
+      - /home/*/.config/chromium/*
+      - /home/*/.mozilla/firefox/*
+
+  - name: persistence
+    prefixes:
+      - /etc/cron
+      - /var/spool/cron/
+      - /etc/systemd/system/
+      - /etc/rc.local
+      - ~/.config/systemd/user/
+      - ~/.bashrc
+      - ~/.profile
+    globs:
+      - /home/*/.config/systemd/user/*
+
+  - name: anti_tamper
+    prefixes:
+      - /proc/self/status
+      - /proc/sys/kernel/yama/ptrace_scope
+      - /sys/kernel/security/
+    globs:
+      - /proc/*/status
+
+  - name: peripheral
+    prefixes:
+      - /dev/bus/usb/
+      - /sys/bus/usb/devices/
+      - /dev/video
+      - /dev/snd/
+
+  - name: input_device
+    prefixes:
+      - /dev/input/
+      - /dev/uinput
+
+  - name: locale
+    prefixes:
+      - /etc/localtime
+      - /etc/timezone
+      - /etc/default/locale
+      - /usr/share/zoneinfo/
