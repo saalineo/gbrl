@@ -80,8 +80,15 @@ type SessionReport struct {
 }
 
 type writeReq struct {
-	batch Batch
-	resp  chan error
+	batch         Batch
+	deleteID      string
+	pruneBeforeNS *int64
+	resp          chan writeResp
+}
+
+type writeResp struct {
+	affected int64
+	err      error
 }
 
 // Store is a CGO-free SQLite persistence layer backed by a single-goroutine
@@ -242,7 +249,15 @@ func migrate(db *sql.DB) error {
 func (s *Store) writerLoop() {
 	defer close(s.doneCh)
 	for req := range s.writeCh {
-		req.resp <- s.commitBatch(req.batch)
+		switch {
+		case req.deleteID != "":
+			req.resp <- writeResp{err: s.execDeleteSession(req.deleteID)}
+		case req.pruneBeforeNS != nil:
+			n, err := s.execPruneBefore(*req.pruneBeforeNS)
+			req.resp <- writeResp{affected: n, err: err}
+		default:
+			req.resp <- writeResp{err: s.commitBatch(req.batch)}
+		}
 	}
 }
 
@@ -369,31 +384,113 @@ func (s *Store) commitBatch(b Batch) error {
 	return nil
 }
 
-// WriteBatch submits batch to the single-goroutine writer and waits for commit.
-func (s *Store) WriteBatch(ctx context.Context, batch Batch) error {
+func (s *Store) submitWrite(ctx context.Context, req writeReq) (int64, error) {
 	s.closeMu.Lock()
 	if s.closed {
 		s.closeMu.Unlock()
-		return errors.New("store: closed")
+		return 0, errors.New("store: closed")
 	}
-	req := writeReq{
-		batch: batch,
-		resp:  make(chan error, 1),
-	}
+	req.resp = make(chan writeResp, 1)
 	select {
 	case s.writeCh <- req:
 		s.closeMu.Unlock()
 	case <-ctx.Done():
 		s.closeMu.Unlock()
-		return ctx.Err()
+		return 0, ctx.Err()
 	}
 
 	select {
-	case err := <-req.resp:
-		return err
+	case res := <-req.resp:
+		return res.affected, res.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return 0, ctx.Err()
 	}
+}
+
+// WriteBatch submits batch to the single-goroutine writer and waits for commit.
+func (s *Store) WriteBatch(ctx context.Context, batch Batch) error {
+	_, err := s.submitWrite(ctx, writeReq{batch: batch})
+	return err
+}
+
+// DeleteSession removes all rows associated with sessionID across all tables.
+func (s *Store) DeleteSession(ctx context.Context, sessionID string) error {
+	if sessionID == "" {
+		return errors.New("store: sessionID is required")
+	}
+	_, err := s.submitWrite(ctx, writeReq{deleteID: sessionID})
+	return err
+}
+
+// PruneOlderThan deletes all sessions (and their child rows) whose started_at
+// timestamp is older than days days, returning the number of pruned sessions.
+func (s *Store) PruneOlderThan(ctx context.Context, days int) (int64, error) {
+	if days < 0 {
+		return 0, errors.New("store: days must be non-negative")
+	}
+	cutoff := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour).UnixNano()
+	return s.submitWrite(ctx, writeReq{pruneBeforeNS: &cutoff})
+}
+
+func (s *Store) execDeleteSession(sessionID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("store: begin delete session: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	for _, q := range []string{
+		`DELETE FROM events WHERE session_id = ?`,
+		`DELETE FROM flows WHERE session_id = ?`,
+		`DELETE FROM findings WHERE session_id = ?`,
+		`DELETE FROM grants WHERE session_id = ?`,
+		`DELETE FROM sessions WHERE id = ?`,
+	} {
+		if _, err = tx.Exec(q, sessionID); err != nil {
+			return fmt.Errorf("store: delete session %q: %w", sessionID, err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit delete session: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) execPruneBefore(cutoffNS int64) (int64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("store: begin prune: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	for _, q := range []string{
+		`DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE started_at < ?)`,
+		`DELETE FROM flows WHERE session_id IN (SELECT id FROM sessions WHERE started_at < ?)`,
+		`DELETE FROM findings WHERE session_id IN (SELECT id FROM sessions WHERE started_at < ?)`,
+		`DELETE FROM grants WHERE session_id IN (SELECT id FROM sessions WHERE started_at < ?)`,
+	} {
+		if _, err = tx.Exec(q, cutoffNS); err != nil {
+			return 0, fmt.Errorf("store: prune child rows: %w", err)
+		}
+	}
+
+	res, err := tx.Exec(`DELETE FROM sessions WHERE started_at < ?`, cutoffNS)
+	if err != nil {
+		return 0, fmt.Errorf("store: prune sessions: %w", err)
+	}
+	affected, _ := res.RowsAffected()
+	if err = tx.Commit(); err != nil {
+		return 0, fmt.Errorf("store: commit prune: %w", err)
+	}
+	return affected, nil
 }
 
 // Close flushes queued writes, stops the writer goroutine, and closes the DB.

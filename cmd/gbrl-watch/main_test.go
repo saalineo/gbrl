@@ -12,6 +12,7 @@ import (
 	"github.com/local/gbrl/internal/capture"
 	"github.com/local/gbrl/internal/interceptor"
 	"github.com/local/gbrl/internal/session"
+	"github.com/local/gbrl/internal/store"
 )
 
 type mockSession struct {
@@ -127,5 +128,38 @@ func TestUnknownSubcommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := runCLI([]string{"nope"}, noopBackend{}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
+	}
+}
+
+func TestLogsPurgeAndDeleteSubcommands(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "logs.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteBatch(context.Background(), store.Batch{
+		Sessions: []store.SessionRecord{
+			{ID: "s-del", Command: "/bin/true", Profile: "default"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"logs", "--delete", "s-del", "-db", dbPath}, noopBackend{}, &stdout, &stderr); code != 0 {
+		t.Fatalf("logs --delete exit code = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "deleted session s-del") {
+		t.Fatalf("unexpected delete output: %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := runCLI([]string{"logs", "purge", "-days", "7", "-db", dbPath}, noopBackend{}, &stdout, &stderr); code != 0 {
+		t.Fatalf("logs purge exit code = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "pruned 0 session(s)") {
+		t.Fatalf("unexpected purge output: %q", stdout.String())
 	}
 }

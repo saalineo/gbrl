@@ -125,3 +125,63 @@ func TestStore_WriteBatchAndReportRoundtrip(t *testing.T) {
 		t.Fatalf("Grants roundtrip mismatch: %+v", rep.Grants)
 	}
 }
+
+func TestStore_PruneOlderThanAndDeleteSession(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "prune.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+	oldTime := now.Add(-10 * 24 * time.Hour)
+
+	if err := st.WriteBatch(ctx, Batch{
+		Sessions: []SessionRecord{
+			{ID: "old-sess", Command: "/bin/old", Profile: "default", StartedAt: oldTime},
+			{ID: "new-sess", Command: "/bin/new", Profile: "default", StartedAt: now},
+			{ID: "del-sess", Command: "/bin/del", Profile: "default", StartedAt: now},
+		},
+		Events: []interceptor.CallRecord{
+			{SessionID: "old-sess", Seq: 1, Timestamp: oldTime, Type: "openat", Path: "/etc/hosts"},
+			{SessionID: "new-sess", Seq: 1, Timestamp: now, Type: "openat", Path: "/tmp/ok"},
+			{SessionID: "del-sess", Seq: 1, Timestamp: now, Type: "openat", Path: "/tmp/del"},
+		},
+	}); err != nil {
+		t.Fatalf("WriteBatch() error = %v", err)
+	}
+
+	pruned, err := st.PruneOlderThan(ctx, 5)
+	if err != nil {
+		t.Fatalf("PruneOlderThan(5) error = %v", err)
+	}
+	if pruned != 1 {
+		t.Fatalf("PruneOlderThan(5) = %d, want 1", pruned)
+	}
+	if _, err := st.GetSession(ctx, "old-sess"); err == nil {
+		t.Fatal("expected old-sess to be pruned")
+	}
+	if evs, err := st.ListEvents(ctx, "old-sess"); err != nil || len(evs) != 0 {
+		t.Fatalf("expected old-sess events to be pruned, got %d err=%v", len(evs), err)
+	}
+
+	if err := st.DeleteSession(ctx, "del-sess"); err != nil {
+		t.Fatalf("DeleteSession(del-sess) error = %v", err)
+	}
+	if _, err := st.GetSession(ctx, "del-sess"); err == nil {
+		t.Fatal("expected del-sess to be deleted")
+	}
+	if evs, err := st.ListEvents(ctx, "del-sess"); err != nil || len(evs) != 0 {
+		t.Fatalf("expected del-sess events to be deleted, got %d err=%v", len(evs), err)
+	}
+
+	// new-sess must remain intact.
+	if _, err := st.GetSession(ctx, "new-sess"); err != nil {
+		t.Fatalf("expected new-sess to remain intact: %v", err)
+	}
+	if evs, err := st.ListEvents(ctx, "new-sess"); err != nil || len(evs) != 1 {
+		t.Fatalf("expected 1 event for new-sess, got %d err=%v", len(evs), err)
+	}
+}

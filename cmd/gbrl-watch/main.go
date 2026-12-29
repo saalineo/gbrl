@@ -55,6 +55,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  report    Summarize a recorded capture session JSON file")
 	fmt.Fprintln(w, "  doctor    Check host capture capabilities and preflight status")
 	fmt.Fprintln(w, "  profile   Inspect or validate watch profiles and taxonomy rules")
+	fmt.Fprintln(w, "  logs      Manage retention, purging, and deletion of stored logs")
 	fmt.Fprintln(w, "  __init    Internal target launch trampoline")
 }
 
@@ -79,6 +80,8 @@ func runCLI(args []string, backend capture.Backend, stdout, stderr io.Writer) in
 		return doctorCmd(rest, backend, stdout, stderr)
 	case "profile":
 		return profileCmd(rest, stdout, stderr)
+	case "logs":
+		return logsCmd(rest, stdout, stderr)
 	case "__init":
 		return initCmd(rest, stdout, stderr)
 	default:
