@@ -1,0 +1,60 @@
+version: 1
+rules:
+  - id: identity-cluster
+    title: Host & Hardware Identity Enumeration
+    severity: suspicious
+    window: 10s
+    threshold: 2
+    classes:
+      - device_id
+      - hardware
+      - mac
+    confidence: 0.85
+
+  - id: local-port-scan
+    title: Localhost Port Scan
+    severity: suspicious
+    window: 2s
+    threshold: 5
+    confidence: 0.90
+
+  - id: hardware-inventory
+    title: Broad Hardware Inventory Probing
+    severity: suspicious
+    window: 60s
+    threshold: 4
+    classes:
+      - hardware
+      - peripheral
+      - input_device
+      - mac
+      - device_id
+    confidence: 0.80
+
+  - id: secret-access
+    title: Credential or Browser Store Access
+    severity: high
+    window: 60s
+    threshold: 1
+    classes:
+      - credential
+      - browser_store
+    confidence: 0.95
+
+  - id: persistence
+    title: Persistence Mechanism Modification
+    severity: high
+    window: 60s
+    threshold: 1
+    classes:
+      - persistence
+    confidence: 0.95
+
+  - id: anti-tamper
+    title: Anti-Tamper or Debugger Probing
+    severity: suspicious
+    window: 60s
+    threshold: 1
+    classes:
+      - anti_tamper
+    confidence: 0.85

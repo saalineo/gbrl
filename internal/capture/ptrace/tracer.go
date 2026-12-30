@@ -188,6 +188,15 @@ func (s *Session) runTracer(ctx context.Context, spec capture.LaunchSpec, starte
 	if len(spec.Env) > 0 {
 		cmd.Env = spec.Env
 	}
+	if spec.Stdin != nil {
+		cmd.Stdin = spec.Stdin
+	}
+	if spec.Stdout != nil {
+		cmd.Stdout = spec.Stdout
+	}
+	if spec.Stderr != nil {
+		cmd.Stderr = spec.Stderr
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Ptrace:  true,
 		Setpgid: true,

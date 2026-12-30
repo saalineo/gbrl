@@ -44,7 +44,7 @@ func (s *stringSliceFlag) Set(v string) error {
 }
 
 func main() {
-	os.Exit(runCLI(os.Args[1:], noopBackend{}, os.Stdout, os.Stderr))
+	os.Exit(runCLI(os.Args[1:], defaultBackend(), os.Stdout, os.Stderr))
 }
 
 func printUsage(w io.Writer) {

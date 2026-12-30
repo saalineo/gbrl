@@ -44,6 +44,7 @@ classes:
       - ~/.ssh/
       - ~/.aws/
       - ~/.gnupg/
+      - ~/.kube/config
       - /root/.ssh/
       - /etc/shadow
       - /etc/gshadow
@@ -51,6 +52,7 @@ classes:
       - /home/*/.ssh/*
       - /home/*/.aws/*
       - /home/*/.gnupg/*
+      - /home/*/.kube/config
 
   - name: browser_store
     prefixes:
@@ -69,18 +71,26 @@ classes:
       - /etc/systemd/system/
       - /etc/rc.local
       - ~/.config/systemd/user/
+      - ~/.config/autostart/
       - ~/.bashrc
+      - ~/.zshrc
       - ~/.profile
     globs:
       - /home/*/.config/systemd/user/*
+      - /home/*/.config/autostart/*
+      - /home/*/.bashrc
+      - /home/*/.zshrc
+      - /home/*/.profile
 
   - name: anti_tamper
     prefixes:
       - /proc/self/status
+      - /proc/self/maps
       - /proc/sys/kernel/yama/ptrace_scope
       - /sys/kernel/security/
     globs:
       - /proc/*/status
+      - /proc/*/maps
 
   - name: peripheral
     prefixes:

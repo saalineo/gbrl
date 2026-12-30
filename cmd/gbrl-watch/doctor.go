@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/local/gbrl/internal/capture"
+	containlinux "github.com/local/gbrl/internal/contain/linux"
 )
 
 func doctorCmd(args []string, backend capture.Backend, stdout, stderr io.Writer) int {
@@ -34,9 +35,15 @@ func doctorCmd(args []string, backend capture.Backend, stdout, stderr io.Writer)
 		fmt.Fprintf(stderr, "gbrl-watch doctor: preflight failed: %v\n", err)
 		return 1
 	}
+	preflight := containlinux.RunPreflight()
 
 	if jsonOut {
-		if err := json.NewEncoder(stdout).Encode(map[string]any{"capabilities": caps}); err != nil {
+		payload := map[string]any{
+			"capabilities":   caps,
+			"kernel_version": preflight.KernelVersion,
+			"checks":         preflight.Checks,
+		}
+		if err := json.NewEncoder(stdout).Encode(payload); err != nil {
 			fmt.Fprintf(stderr, "gbrl-watch doctor: encode json: %v\n", err)
 			return 1
 		}
@@ -44,5 +51,8 @@ func doctorCmd(args []string, backend capture.Backend, stdout, stderr io.Writer)
 	}
 
 	fmt.Fprintf(stdout, "capabilities: %s\n", caps.String())
+	for _, c := range preflight.Checks {
+		fmt.Fprintf(stdout, "[%s] %-16s %s\n", c.Status, c.Name, c.Detail)
+	}
 	return 0
 }

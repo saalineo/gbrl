@@ -76,7 +76,7 @@ func TestRunSubcommand_JSON(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	code := runCLI([]string{"run", "-json", "-decoy", "/tmp/decoy.txt", "/bin/echo", "hi"}, backend, &stdout, &stderr)
+	code := runCLI([]string{"run", "-json", "-db", "", "-decoy", "/tmp/decoy.txt", "/bin/echo", "hi"}, backend, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
 	}

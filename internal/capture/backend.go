@@ -3,6 +3,7 @@ package capture
 import (
 	"context"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -67,6 +68,9 @@ type LaunchSpec struct {
 	Env     []string
 	Profile string
 	Decoys  []string
+	Stdin   io.Reader `json:"-"`
+	Stdout  io.Writer `json:"-"`
+	Stderr  io.Writer `json:"-"`
 }
 
 // Backend is an OS-agnostic capture provider capable of probing host
