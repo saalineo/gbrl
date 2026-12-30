@@ -1,10 +1,11 @@
-//go:build linux
+//go:build linux && amd64
 
 package ptrace
 
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -72,13 +73,14 @@ func TestTracer_PreflightYamaScopes(t *testing.T) {
 }
 
 func TestHandleStoppedThread_UnknownTIDBeforeFork(t *testing.T) {
+	s := &Session{events: make(chan interceptor.CallRecord, 8)}
 	threads := map[int]*threadState{
 		100: {tid: 100, tgid: 100, ppid: 1, inited: true},
 	}
 
 	// Child TID 101 delivers SIGSTOP before parent's PTRACE_EVENT_CLONE arrives.
-	if sig := handleStoppedThread(threads, 101, makeStopStatus(unix.SIGSTOP, 0)); sig != 0 {
-		t.Fatalf("initial child SIGSTOP forwarded sig = %d, want 0", sig)
+	if sig, step := s.handleStoppedThread(threads, 101, makeStopStatus(unix.SIGSTOP, 0)); sig != 0 || step {
+		t.Fatalf("initial child SIGSTOP = (%d, %v), want (0, false)", sig, step)
 	}
 	if !threads[101].inited {
 		t.Fatal("expected unknown child TID 101 to be marked inited")
@@ -115,52 +117,127 @@ func TestHandleStoppedThread_MigrateExecThread(t *testing.T) {
 	}
 }
 
-func TestHandleStoppedThread_SignalForwardingAndSyscallToggle(t *testing.T) {
+func TestHandleStoppedThread_SignalForwarding(t *testing.T) {
+	s := &Session{events: make(chan interceptor.CallRecord, 8)}
 	threads := map[int]*threadState{
 		300: {tid: 300, tgid: 300, ppid: 1, inited: true},
 	}
 
-	// Syscall enter (SIGTRAP|0x80)
-	if sig := handleStoppedThread(threads, 300, makeStopStatus(unix.SIGTRAP|0x80, 0)); sig != 0 {
-		t.Fatalf("syscall enter forwarded sig = %d, want 0", sig)
-	}
-	if !threads[300].awaitingExit || threads[300].pendingSyscall == nil {
-		t.Fatalf("expected awaitingExit=true and pendingSyscall set, got %+v", threads[300])
-	}
-
-	// Syscall exit (SIGTRAP|0x80)
-	if sig := handleStoppedThread(threads, 300, makeStopStatus(unix.SIGTRAP|0x80, 0)); sig != 0 {
-		t.Fatalf("syscall exit forwarded sig = %d, want 0", sig)
-	}
-	if threads[300].awaitingExit || threads[300].pendingSyscall != nil {
-		t.Fatalf("expected awaitingExit=false and pendingSyscall cleared, got %+v", threads[300])
-	}
-
 	// Real signals (SIGINT, SIGTERM, post-init SIGSTOP) must be forwarded.
 	for _, wantSig := range []unix.Signal{unix.SIGINT, unix.SIGTERM, unix.SIGSTOP} {
-		if got := handleStoppedThread(threads, 300, makeStopStatus(wantSig, 0)); got != int(wantSig) {
+		if got, _ := s.handleStoppedThread(threads, 300, makeStopStatus(wantSig, 0)); got != int(wantSig) {
 			t.Fatalf("real signal %v forwarded = %d, want %d", wantSig, got, int(wantSig))
 		}
 	}
 }
 
-func TestTracer_StartMultiProcessForkExec(t *testing.T) {
+func buildWatchAndFixture(t *testing.T, fixture string) (string, string) {
+	t.Helper()
+	binDir := t.TempDir()
+	watchBin := filepath.Join(binDir, "gbrl-watch")
+	fixBin := filepath.Join(binDir, fixture)
+
+	buildWatch := exec.Command("go", "build", "-o", watchBin, "../../../cmd/gbrl-watch")
+	if out, err := buildWatch.CombinedOutput(); err != nil {
+		t.Fatalf("build gbrl-watch: %v\n%s", err, out)
+	}
+
+	fixPkg := filepath.Join("..", "..", "..", "testdata", "fixtures", fixture)
+	buildFix := exec.Command("go", "build", "-o", fixBin, fixPkg)
+	if out, err := buildFix.CombinedOutput(); err != nil {
+		t.Fatalf("build fixture %q: %v\n%s", fixture, err, out)
+	}
+	return watchBin, fixBin
+}
+
+func TestTracer_SeccompFixtures_ForkTreeAndThreadExec(t *testing.T) {
+	for _, fixture := range []string{"fork_tree", "thread_exec"} {
+		t.Run(fixture, func(t *testing.T) {
+			watchBin, fixBin := buildWatchAndFixture(t, fixture)
+
+			tr := New()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			sess, err := tr.Start(ctx, capture.LaunchSpec{
+				Command: watchBin,
+				Args:    []string{"__init", fixBin},
+			})
+			if err != nil {
+				t.Fatalf("Start() error = %v", err)
+			}
+
+			var events []interceptor.CallRecord
+			for ev := range sess.Events() {
+				events = append(events, ev)
+			}
+			if err := sess.Stop(ctx); err != nil {
+				t.Fatalf("Stop() error = %v", err)
+			}
+
+			if len(events) == 0 {
+				t.Fatalf("%s: expected captured seccomp events, got 0", fixture)
+			}
+
+			var execCount int
+			pids := make(map[int32]bool)
+			for _, ev := range events {
+				pids[ev.PID] = true
+				if ev.Type == "execve" {
+					execCount++
+				}
+			}
+
+			if execCount < 2 {
+				t.Fatalf("%s: execCount = %d, want >= 2 (parent + child)", fixture, execCount)
+			}
+			if len(pids) < 2 {
+				t.Fatalf("%s: expected events from >= 2 PIDs, got %d (%v)", fixture, len(pids), pids)
+			}
+		})
+	}
+}
+
+func TestTracer_SeccompOpenAndErrno(t *testing.T) {
+	watchBin, _ := buildWatchAndFixture(t, "id_reader")
+
 	tr := New()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	sess, err := tr.Start(ctx, capture.LaunchSpec{
-		Command: "/bin/sh",
-		Args:    []string{"-c", "true && /bin/true"},
+		Command: watchBin,
+		Args:    []string{"__init", "/bin/sh", "-c", "cat /etc/hosts /nonexistent_gbrl_probe >/dev/null 2>&1 || true"},
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 
-	for range sess.Events() {
+	var seenOpen, seenHosts, seenENOENT bool
+	for ev := range sess.Events() {
+		if ev.Type == "openat" || ev.Type == "open" || ev.Type == "openat2" {
+			seenOpen = true
+			if ev.Path == "/etc/hosts" && ev.Result >= 0 {
+				seenHosts = true
+			}
+			if ev.Path == "/nonexistent_gbrl_probe" && ev.Errno == int32(unix.ENOENT) {
+				seenENOENT = true
+			}
+		}
 	}
-
 	if err := sess.Stop(ctx); err != nil {
 		t.Fatalf("Stop() error = %v", err)
+	}
+
+	if !seenOpen {
+		if seccompActive, _ := checkSeccompSupport(defaultStatusPath); seccompActive {
+			t.Skip("outer seccomp filter (Seccomp: 2) intercepts openat before inner SECCOMP_RET_TRACE")
+		}
+	}
+	if !seenHosts {
+		t.Fatal("expected openat(/etc/hosts) with Result >= 0")
+	}
+	if !seenENOENT {
+		t.Fatal("expected openat(/nonexistent_gbrl_probe) with Errno == ENOENT")
 	}
 }

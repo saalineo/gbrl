@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && amd64
 
 // Package ptrace implements a Linux ptrace-based capture.Backend and capture.Session.
 package ptrace
@@ -16,7 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/local/gbrl/internal/capture"
 	"github.com/local/gbrl/internal/interceptor"
@@ -26,7 +25,7 @@ import (
 const (
 	defaultYamaScopePath = "/proc/sys/kernel/yama/ptrace_scope"
 	defaultStatusPath    = "/proc/self/status"
-	defaultEventBufSize  = 256
+	defaultEventBufSize  = 1024
 
 	ptraceOptions = unix.PTRACE_O_TRACESYSGOOD |
 		unix.PTRACE_O_TRACEFORK |
@@ -168,6 +167,14 @@ func (s *Session) Stop(ctx context.Context) error {
 	}
 }
 
+func (s *Session) emit(rec interceptor.CallRecord) {
+	select {
+	case s.events <- rec:
+	default:
+		s.lost.Add(1)
+	}
+}
+
 func (s *Session) runTracer(ctx context.Context, spec capture.LaunchSpec, started chan<- error) {
 	// Ptrace requires all wait/ptrace calls for a tracee to originate from the
 	// same OS thread that attached or forked the tracee.
@@ -213,7 +220,9 @@ func (s *Session) runTracer(ctx context.Context, spec capture.LaunchSpec, starte
 		},
 	}
 
-	_ = unix.PtraceSyscall(rootPID, 0)
+	// Normal execution uses PtraceCont; PtraceSyscall is used once per
+	// PTRACE_EVENT_SECCOMP to capture the syscall return value on exit.
+	_ = unix.PtraceCont(rootPID, 0)
 
 	for len(threads) > 0 {
 		if ctx.Err() != nil {
@@ -238,14 +247,19 @@ func (s *Session) runTracer(ctx context.Context, spec capture.LaunchSpec, starte
 			continue
 		}
 
-		forwardSig := handleStoppedThread(threads, wpid, ws)
-		_ = unix.PtraceSyscall(wpid, forwardSig)
+		forwardSig, stepExit := s.handleStoppedThread(threads, wpid, ws)
+		if stepExit {
+			_ = unix.PtraceSyscall(wpid, forwardSig)
+		} else {
+			_ = unix.PtraceCont(wpid, forwardSig)
+		}
 	}
 }
 
 // handleStoppedThread updates per-thread ptrace state for a stopped tracee
-// and returns the signal number to forward when resuming (0 to suppress).
-func handleStoppedThread(threads map[int]*threadState, wpid int, ws unix.WaitStatus) int {
+// and returns (forwardSig, stepExit). When stepExit is true, the caller
+// resumes with PtraceSyscall to catch the syscall exit; otherwise PtraceCont.
+func (s *Session) handleStoppedThread(threads map[int]*threadState, wpid int, ws unix.WaitStatus) (int, bool) {
 	st, known := threads[wpid]
 	if !known {
 		// Child's initial SIGSTOP can arrive before the parent's FORK/CLONE event.
@@ -259,24 +273,14 @@ func handleStoppedThread(threads map[int]*threadState, wpid int, ws unix.WaitSta
 	sig := ws.StopSignal()
 	if !st.inited && sig == unix.SIGSTOP {
 		st.inited = true
-		return 0
+		return 0, st.awaitingExit
 	}
 
 	if sig == unix.SIGTRAP|0x80 {
-		if !st.awaitingExit {
-			st.awaitingExit = true
-			st.pendingSyscall = &interceptor.CallRecord{
-				Timestamp: time.Now(),
-				Engine:    interceptor.EnginePtrace,
-				PID:       int32(st.tgid),
-				PPID:      int32(st.ppid),
-				TID:       int32(st.tid),
-			}
-		} else {
-			st.awaitingExit = false
-			st.pendingSyscall = nil
+		if st.awaitingExit {
+			s.handleSyscallExit(st, wpid)
 		}
-		return 0
+		return 0, false
 	}
 
 	if sig == unix.SIGTRAP {
@@ -286,30 +290,54 @@ func handleStoppedThread(threads map[int]*threadState, wpid int, ws unix.WaitSta
 			if msg, err := unix.PtraceGetEventMsg(wpid); err == nil && msg > 0 {
 				registerChildThread(threads, st, int(msg), cause == unix.PTRACE_EVENT_CLONE)
 			}
-			return 0
+			return 0, st.awaitingExit
 		case unix.PTRACE_EVENT_EXEC:
 			if msg, err := unix.PtraceGetEventMsg(wpid); err == nil && msg > 0 {
 				migrateExecThread(threads, wpid, int(msg))
 			}
-			return 0
+			st = threads[wpid]
+			return 0, st != nil && st.awaitingExit
 		case unix.PTRACE_EVENT_SECCOMP:
-			st.awaitingExit = true
-			st.pendingSyscall = &interceptor.CallRecord{
-				Timestamp: time.Now(),
-				Engine:    interceptor.EnginePtrace,
-				PID:       int32(st.tgid),
-				PPID:      int32(st.ppid),
-				TID:       int32(st.tid),
-			}
-			return 0
+			s.handleSeccompStop(st, wpid)
+			return 0, true
 		case 0:
-			// Internal trap (e.g. initial attach/exec trap) without forwarding.
-			return 0
+			return 0, st.awaitingExit
 		}
 	}
 
 	// Forward real signals (SIGINT, SIGTERM, SIGCHLD, etc.) without swallowing them.
-	return int(sig)
+	return int(sig), st.awaitingExit
+}
+
+func (s *Session) handleSeccompStop(st *threadState, wpid int) {
+	var regs unix.PtraceRegs
+	if err := unix.PtraceGetRegs(wpid, &regs); err != nil {
+		st.awaitingExit = false
+		st.pendingSyscall = nil
+		return
+	}
+	rec := decodeSyscallEntry(wpid, &regs, st)
+	st.awaitingExit = true
+	st.pendingSyscall = &rec
+}
+
+func (s *Session) handleSyscallExit(st *threadState, wpid int) {
+	pending := st.pendingSyscall
+	st.awaitingExit = false
+	st.pendingSyscall = nil
+	if pending == nil {
+		return
+	}
+
+	var regs unix.PtraceRegs
+	if err := unix.PtraceGetRegs(wpid, &regs); err == nil {
+		res := int64(regs.Rax)
+		pending.Result = res
+		if res < 0 && res >= -4095 {
+			pending.Errno = int32(-res)
+		}
+	}
+	s.emit(*pending)
 }
 
 func registerChildThread(threads map[int]*threadState, parent *threadState, childTID int, isClone bool) {
