@@ -1,3 +1,5 @@
+//go:build linux && amd64
+
 package main
 
 import (
@@ -6,6 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"syscall"
+
+	containlinux "github.com/local/gbrl/internal/contain/linux"
 )
 
 func initCmd(args []string, stdout, stderr io.Writer) int {
@@ -32,12 +37,19 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	cmd := exec.Command(rest[0], rest[1:]...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
+	targetPath, err := exec.LookPath(rest[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "gbrl-watch __init: lookup %q: %v\n", rest[0], err)
+		return 1
+	}
+
+	if err := containlinux.InstallTraceSeccomp(); err != nil {
 		fmt.Fprintf(stderr, "gbrl-watch __init: %v\n", err)
+		return 1
+	}
+
+	if err := syscall.Exec(targetPath, rest, os.Environ()); err != nil {
+		fmt.Fprintf(stderr, "gbrl-watch __init: exec %q: %v\n", targetPath, err)
 		return 1
 	}
 	return 0

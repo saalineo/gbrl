@@ -11,7 +11,8 @@ build:
 	@mkdir -p $(BUILD_DIR)
 	go build -o $(BUILD_DIR)/$(BINARY) ./cmd/gbrl-tui
 	go build -o $(BUILD_DIR)/$(GATE_BINARY) ./cmd/gbrl-gate
-	@echo "Built $(BUILD_DIR)/$(BINARY) and $(BUILD_DIR)/$(GATE_BINARY)"
+	go build -o $(BUILD_DIR)/$(WATCH_BINARY) ./cmd/gbrl-watch
+	@echo "Built $(BUILD_DIR)/$(BINARY), $(BUILD_DIR)/$(GATE_BINARY), and $(BUILD_DIR)/$(WATCH_BINARY)"
 
 build-gate:
 	@mkdir -p $(BUILD_DIR)
