@@ -9,8 +9,21 @@ import (
 	"time"
 
 	"github.com/local/gbrl/internal/capture"
-	containlinux "github.com/local/gbrl/internal/contain/linux"
 )
+
+// DoctorCheck represents a single OS-agnostic diagnostic check in doctor.
+type DoctorCheck struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+}
+
+// DoctorReport aggregates capabilities and platform checks.
+type DoctorReport struct {
+	Capabilities  capture.Capabilities `json:"capabilities"`
+	KernelVersion string               `json:"kernel_version,omitempty"`
+	Checks        []DoctorCheck        `json:"checks"`
+}
 
 func doctorCmd(args []string, backend capture.Backend, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("gbrl-watch doctor", flag.ContinueOnError)
@@ -35,15 +48,14 @@ func doctorCmd(args []string, backend capture.Backend, stdout, stderr io.Writer)
 		fmt.Fprintf(stderr, "gbrl-watch doctor: preflight failed: %v\n", err)
 		return 1
 	}
-	preflight := containlinux.RunPreflight()
-	smoke := runDoctorSmokeTests(ctx, backend)
-	allChecks := append(preflight.Checks, smoke...)
+
+	kv, checks := runPlatformDoctor(ctx, backend)
 
 	if jsonOut {
-		payload := map[string]any{
-			"capabilities":   caps,
-			"kernel_version": preflight.KernelVersion,
-			"checks":         allChecks,
+		payload := DoctorReport{
+			Capabilities:  caps,
+			KernelVersion: kv,
+			Checks:        checks,
 		}
 		if err := json.NewEncoder(stdout).Encode(payload); err != nil {
 			fmt.Fprintf(stderr, "gbrl-watch doctor: encode json: %v\n", err)
@@ -53,7 +65,7 @@ func doctorCmd(args []string, backend capture.Backend, stdout, stderr io.Writer)
 	}
 
 	fmt.Fprintf(stdout, "capabilities: %s\n", caps.String())
-	for _, c := range allChecks {
+	for _, c := range checks {
 		fmt.Fprintf(stdout, "[%s] %-16s %s\n", c.Status, c.Name, c.Detail)
 	}
 	return 0

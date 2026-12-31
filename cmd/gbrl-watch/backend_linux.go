@@ -121,6 +121,19 @@ func prepareContainedLaunch(
 	return bwrapPath, bwrapArgs, cleanup, nil
 }
 
+func runPlatformDoctor(ctx context.Context, backend capture.Backend) (string, []DoctorCheck) {
+	preflight := containlinux.RunPreflight()
+	smoke := runDoctorSmokeTests(ctx, backend)
+	all := make([]DoctorCheck, 0, len(preflight.Checks)+len(smoke))
+	for _, c := range preflight.Checks {
+		all = append(all, DoctorCheck{Name: c.Name, Status: string(c.Status), Detail: c.Detail})
+	}
+	for _, c := range smoke {
+		all = append(all, DoctorCheck{Name: c.Name, Status: string(c.Status), Detail: c.Detail})
+	}
+	return preflight.KernelVersion, all
+}
+
 // runDoctorSmokeTests executes real traced ptrace, Landlock, seccomp, and
 // bwrap loopback smoke checks.
 func runDoctorSmokeTests(ctx context.Context, backend capture.Backend) []containlinux.PreflightCheck {

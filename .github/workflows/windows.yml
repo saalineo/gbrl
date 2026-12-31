@@ -1,0 +1,29 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  windows-build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: Build Windows binaries
+        run: |
+          go build -o bin/gbrl-watch.exe ./cmd/gbrl-watch
+          go build -o bin/gbrl-gate.exe ./cmd/gbrl-gate
+
+      - name: Run unit and detector tests
+        run: |
+          go test ./internal/capture/etw/... ./internal/contain/windows/... ./internal/detector/... ./internal/egress/... ./internal/policy/... ./internal/session/... ./internal/store/...
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -OutDir dist

@@ -236,3 +236,57 @@ func TestRule_CollectThenSendAndDecoyLeaked(t *testing.T) {
 		t.Fatalf("expected decoy-leaked Confirmed finding, got %+v", dlFindings)
 	}
 }
+
+func TestWindowsETW_ClassifierAndRules(t *testing.T) {
+	eng := loadTestEngine(t)
+	t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	// Windows Registry device_id + hardware -> identity-cluster.
+	eng.Process(interceptor.CallRecord{
+		SessionID: "win-1",
+		Timestamp: t0,
+		Engine:    interceptor.EngineETW,
+		Type:      "openat",
+		Path:      `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`,
+	})
+	idFindings := eng.Process(interceptor.CallRecord{
+		SessionID: "win-1",
+		Timestamp: t0.Add(time.Second),
+		Engine:    interceptor.EngineETW,
+		Type:      "openat",
+		Path:      `HKLM\HARDWARE\DESCRIPTION\System\BIOS\SystemProductName`,
+	})
+	if len(idFindings) != 1 || idFindings[0].RuleID != "identity-cluster" {
+		t.Fatalf("expected identity-cluster on Windows ETW registry events, got %+v", idFindings)
+	}
+
+	// Windows credential & browser store -> secret-access (High).
+	for i, p := range []string{
+		`C:\Users\alice\.ssh\id_rsa`,
+		`C:\Users\alice\AppData\Local\Google\Chrome\User Data\Default\Login Data`,
+	} {
+		f := eng.Process(interceptor.CallRecord{
+			SessionID: fmt.Sprintf("win-sec-%d", i),
+			Timestamp: t0,
+			Engine:    interceptor.EngineETW,
+			Type:      "openat",
+			Path:      p,
+		})
+		if len(f) != 1 || f[0].RuleID != "secret-access" || f[0].Severity != SeverityHigh {
+			t.Fatalf("Windows path %q expected secret-access High, got %+v", p, f)
+		}
+	}
+
+	// Windows Run key write -> persistence (High).
+	pf := eng.Process(interceptor.CallRecord{
+		SessionID: "win-persist",
+		Timestamp: t0,
+		Engine:    interceptor.EngineETW,
+		Type:      "write",
+		Path:      `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Agent`,
+		Flags:     1,
+	})
+	if len(pf) != 1 || pf[0].RuleID != "persistence" || pf[0].Severity != SeverityHigh {
+		t.Fatalf("expected persistence High on Windows Run key write, got %+v", pf)
+	}
+}

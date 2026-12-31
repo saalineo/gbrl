@@ -7,6 +7,8 @@ classes:
       - /sys/class/dmi/id/product_uuid
       - /sys/devices/virtual/dmi/id/product_uuid
       - /proc/sys/kernel/random/boot_id
+      - HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid
+      - HKLM\SOFTWARE\Microsoft\SQMClient\MachineId
 
   - name: mac
     globs:
@@ -21,6 +23,7 @@ classes:
       - /sys/devices/virtual/dmi/id/
       - /sys/block/
       - /dev/disk/by-id/
+      - HKLM\HARDWARE\DESCRIPTION\System\BIOS\
 
   - name: local_ports
     prefixes:
@@ -53,6 +56,10 @@ classes:
       - /home/*/.aws/*
       - /home/*/.gnupg/*
       - /home/*/.kube/config
+      - C:/Users/*/.ssh/*
+      - C:/Users/*/.aws/*
+      - C:/Users/*/.gnupg/*
+      - C:/Users/*/.kube/config
 
   - name: browser_store
     prefixes:
@@ -63,6 +70,12 @@ classes:
       - /home/*/.config/google-chrome/*
       - /home/*/.config/chromium/*
       - /home/*/.mozilla/firefox/*
+      - C:/Users/*/AppData/Local/Google/Chrome/User Data/*
+      - C:/Users/*/AppData/Local/Google/Chrome/User Data/*/*
+      - C:/Users/*/AppData/Local/Microsoft/Edge/User Data/*
+      - C:/Users/*/AppData/Local/Microsoft/Edge/User Data/*/*
+      - C:/Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*
+      - C:/Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*/*
 
   - name: persistence
     prefixes:
@@ -75,6 +88,8 @@ classes:
       - ~/.bashrc
       - ~/.zshrc
       - ~/.profile
+      - HKCU\Software\Microsoft\Windows\CurrentVersion\Run\
+      - HKLM\Software\Microsoft\Windows\CurrentVersion\Run\
     globs:
       - /home/*/.config/systemd/user/*
       - /home/*/.config/autostart/*

@@ -395,6 +395,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	defer resp.Body.Close()
 
 	var inCounter countingWriter
+	resp.Close = true
 	resp.Body = &countingReadCloser{ReadCloser: resp.Body, n: &inCounter}
 	_ = writeResponseStreaming(clientConn, resp)
 

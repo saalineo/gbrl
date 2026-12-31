@@ -81,36 +81,70 @@ func normalizePath(p string) string {
 	if p == "" {
 		return ""
 	}
+	p = strings.ReplaceAll(p, "\\", "/")
+	upper := strings.ToUpper(p)
+	switch {
+	case strings.HasPrefix(upper, "/REGISTRY/MACHINE/"):
+		p = "HKLM/" + p[len("/REGISTRY/MACHINE/"):]
+	case strings.HasPrefix(upper, "/REGISTRY/USER/"):
+		p = "HKCU/" + p[len("/REGISTRY/USER/"):]
+	case strings.HasPrefix(upper, "%USERPROFILE%/"):
+		p = "~/" + p[len("%USERPROFILE%/"):]
+	}
 	if strings.HasPrefix(p, "~/") || p == "~" {
 		return p
 	}
 	return path.Clean(p)
 }
 
+func isWindowsPath(p string) bool {
+	if strings.HasPrefix(p, "HKLM/") || strings.HasPrefix(p, "HKCU/") || strings.HasPrefix(p, "%") {
+		return true
+	}
+	return len(p) >= 3 && p[1] == ':' && p[2] == '/'
+}
+
 func expandHome(pattern, homeDir string) string {
 	if homeDir == "" || !strings.HasPrefix(pattern, "~/") {
 		return pattern
 	}
-	return strings.TrimRight(homeDir, "/") + pattern[1:]
+	return strings.TrimRight(strings.ReplaceAll(homeDir, "\\", "/"), "/") + pattern[1:]
 }
 
 func matchesRule(r Rule, p, target, homeDir string) bool {
 	if p != "" {
+		win := isWindowsPath(p)
+		pLower := strings.ToLower(p)
+
 		for _, pref := range r.Prefixes {
-			if strings.HasPrefix(p, pref) {
+			normPref := strings.ReplaceAll(pref, "\\", "/")
+			if strings.HasPrefix(p, normPref) || (win && strings.HasPrefix(pLower, strings.ToLower(normPref))) {
 				return true
 			}
-			if expanded := expandHome(pref, homeDir); expanded != pref && strings.HasPrefix(p, expanded) {
-				return true
+			if expanded := expandHome(normPref, homeDir); expanded != normPref {
+				if strings.HasPrefix(p, expanded) || (win && strings.HasPrefix(pLower, strings.ToLower(expanded))) {
+					return true
+				}
 			}
 		}
 		for _, g := range r.Globs {
-			if ok, _ := path.Match(g, p); ok {
+			normGlob := strings.ReplaceAll(g, "\\", "/")
+			if ok, _ := path.Match(normGlob, p); ok {
 				return true
 			}
-			if expanded := expandHome(g, homeDir); expanded != g {
+			if win {
+				if ok, _ := path.Match(strings.ToLower(normGlob), pLower); ok {
+					return true
+				}
+			}
+			if expanded := expandHome(normGlob, homeDir); expanded != normGlob {
 				if ok, _ := path.Match(expanded, p); ok {
 					return true
+				}
+				if win {
+					if ok, _ := path.Match(strings.ToLower(expanded), pLower); ok {
+						return true
+					}
 				}
 			}
 		}
