@@ -220,8 +220,21 @@ func RenderReportText(r RenderedReport) string {
 				EscapeTerminal(g.ResourceClass),
 				EscapeTerminal(g.Action),
 			)
+			if isDangerousGrantRecord(g) {
+				fmt.Fprintf(&b, "    WARNING: DANGEROUS GRANT ACTIVE (%s: %s)\n",
+					EscapeTerminal(g.ResourceClass),
+					EscapeTerminal(g.Subject),
+				)
+			}
 		}
 	}
 
 	return b.String()
+}
+
+func isDangerousGrantRecord(g GrantRecord) bool {
+	rc := strings.ToLower(g.ResourceClass)
+	subj := strings.ToLower(g.Subject)
+	return rc == "docker-socket" || rc == "ssh-agent" || rc == "dbus" ||
+		strings.Contains(subj, "docker")
 }

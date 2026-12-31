@@ -1,0 +1,28 @@
+version: 1
+profiles:
+  observe:
+    description: "Observe-only ptrace telemetry without sandbox isolation"
+    containment: false
+    landlock: false
+    seccomp_block: false
+    network: allow
+
+  balanced:
+    description: "Isolated bubblewrap + Landlock + seccomp with workspace RW and toolchain defaults"
+    containment: true
+    landlock: true
+    seccomp_block: true
+    network: unshare
+    allow_ro: []
+    allow_rw: []
+    allow_env: []
+
+  strict:
+    description: "Maximum isolation: minimal /etc, unshared network, strict Landlock and seccomp"
+    containment: true
+    landlock: true
+    seccomp_block: true
+    network: unshare
+    allow_ro: []
+    allow_rw: []
+    allow_env: []
