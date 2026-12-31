@@ -13,6 +13,7 @@ const (
 	SeveritySuspicious Severity = "suspicious"
 	SeverityHigh       Severity = "high"
 	SeverityCritical   Severity = "critical"
+	SeverityConfirmed  Severity = "confirmed"
 )
 
 // Finding represents a behavioral detection triggered by one or more CallRecords.

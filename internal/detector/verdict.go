@@ -63,7 +63,7 @@ func computeBehaviorVerdict(findings []Finding) Verdict {
 	var suspiciousCount int
 	for _, f := range findings {
 		switch f.Severity {
-		case SeverityCritical, SeverityHigh:
+		case SeverityConfirmed, SeverityCritical, SeverityHigh:
 			return VerdictInvasive
 		case SeveritySuspicious:
 			suspiciousCount++

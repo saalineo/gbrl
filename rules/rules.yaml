@@ -58,3 +58,22 @@ rules:
     classes:
       - anti_tamper
     confidence: 0.85
+
+  - id: collect-then-send
+    title: Collect-Then-Send Exfiltration Pattern
+    severity: high
+    window: 60s
+    threshold: 1
+    classes:
+      - device_id
+      - hardware
+      - mac
+      - credential
+    confidence: 0.90
+
+  - id: decoy-leaked
+    title: Decoy Identifier Exfiltrated in Outbound Traffic
+    severity: confirmed
+    window: 60s
+    threshold: 1
+    confidence: 1.00

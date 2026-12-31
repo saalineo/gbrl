@@ -96,6 +96,23 @@ func DefaultRuleConfigs() []RuleConfig {
 			Classes:    []string{"anti_tamper"},
 			Confidence: 0.85,
 		},
+		{
+			ID:         "collect-then-send",
+			Title:      "Collect-Then-Send Exfiltration Pattern",
+			Severity:   SeverityHigh,
+			Window:     "60s",
+			Threshold:  1,
+			Classes:    []string{"device_id", "hardware", "mac", "credential"},
+			Confidence: 0.90,
+		},
+		{
+			ID:         "decoy-leaked",
+			Title:      "Decoy Identifier Exfiltrated in Outbound Traffic",
+			Severity:   SeverityConfirmed,
+			Window:     "60s",
+			Threshold:  1,
+			Confidence: 1.00,
+		},
 	}
 }
 
@@ -120,6 +137,10 @@ func BuildEvaluators(configs []RuleConfig) []RuleEvaluator {
 			out = append(out, &persistenceRule{cfg: cfg, win: win, allowed: toSet(cfg.Classes)})
 		case "anti-tamper":
 			out = append(out, &antiTamperRule{cfg: cfg, win: win, allowed: toSet(cfg.Classes)})
+		case "collect-then-send":
+			out = append(out, &collectThenSendRule{cfg: cfg, win: win, allowed: toSet(cfg.Classes)})
+		case "decoy-leaked":
+			out = append(out, &decoyLeakedRule{cfg: cfg, win: win})
 		}
 	}
 	return out
@@ -379,6 +400,104 @@ func (r *antiTamperRule) Evaluate(_ *sessionState, rec interceptor.CallRecord, _
 		ResourceClass: rec.ResourceClass,
 		Title:         r.cfg.Title,
 		Evidence:      []string{rec.Path},
+		Confidence:    r.cfg.Confidence,
+	}, true
+}
+
+// Rule 6: collect-then-send (identity/credential cluster followed by outbound upload within 60s).
+type collectThenSendRule struct {
+	cfg     RuleConfig
+	win     time.Duration
+	allowed map[string]bool
+}
+
+func (r *collectThenSendRule) ID() string            { return r.cfg.ID }
+func (r *collectThenSendRule) Window() time.Duration { return r.win }
+
+func (r *collectThenSendRule) Evaluate(st *sessionState, rec interceptor.CallRecord, now time.Time) (Finding, bool) {
+	if st == nil || rec.Decision == interceptor.DecisionDeny {
+		return Finding{}, false
+	}
+	w := st.window(r.cfg.ID, r.win)
+	if rec.ResourceClass != "" && r.allowed[rec.ResourceClass] {
+		w.Add(rec.ResourceClass, now)
+		return Finding{}, false
+	}
+	if !isOutboundUploadRecord(rec) {
+		return Finding{}, false
+	}
+	if w.Count(now) < 2 {
+		return Finding{}, false
+	}
+
+	evidence := w.Keys(now)
+	dest := rec.Addr
+	if rec.Port > 0 {
+		dest = fmt.Sprintf("%s:%d", rec.Addr, rec.Port)
+	}
+	if dest != "" {
+		evidence = append(evidence, "upload->"+dest)
+	}
+
+	return Finding{
+		RuleID:        r.cfg.ID,
+		Severity:      r.cfg.Severity,
+		ResourceClass: "exfiltration",
+		Title:         r.cfg.Title,
+		Evidence:      evidence,
+		Confidence:    r.cfg.Confidence,
+	}, true
+}
+
+func isOutboundUploadRecord(rec interceptor.CallRecord) bool {
+	op := strings.ToLower(interceptor.NormalizeEventName(rec.Type))
+	switch op {
+	case "egress_http", "egress_https":
+		return rec.DataSize > 0
+	case "sendto", "sendmsg", "sendmmsg":
+		return rec.DataSize > 0
+	default:
+		return false
+	}
+}
+
+// Rule 7: decoy-leaked (decoy or secret pattern matched by streaming egress scanner).
+type decoyLeakedRule struct {
+	cfg RuleConfig
+	win time.Duration
+}
+
+func (r *decoyLeakedRule) ID() string            { return r.cfg.ID }
+func (r *decoyLeakedRule) Window() time.Duration { return r.win }
+
+func (r *decoyLeakedRule) Evaluate(_ *sessionState, rec interceptor.CallRecord, _ time.Time) (Finding, bool) {
+	if strings.ToLower(rec.Type) != "egress_scan_match" {
+		return Finding{}, false
+	}
+	label := rec.Attrs["match_label"]
+	encoding := rec.Attrs["encoding"]
+	kind := rec.Attrs["match_kind"]
+
+	sev := r.cfg.Severity
+	title := r.cfg.Title
+	ruleID := r.cfg.ID
+	if kind == "secret_pattern" {
+		sev = SeverityHigh
+		title = "Secret Pattern Detected in Outbound Egress"
+		ruleID = "secret-pattern-egress"
+	}
+
+	ev := fmt.Sprintf("%s (%s)", label, encoding)
+	if rec.Addr != "" {
+		ev += " -> " + rec.Addr
+	}
+
+	return Finding{
+		RuleID:        ruleID,
+		Severity:      sev,
+		ResourceClass: "exfiltration",
+		Title:         title,
+		Evidence:      []string{ev},
 		Confidence:    r.cfg.Confidence,
 	}, true
 }

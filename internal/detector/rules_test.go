@@ -184,3 +184,55 @@ func TestRule_PersistenceAndAntiTamper(t *testing.T) {
 		}
 	}
 }
+
+func TestRule_CollectThenSendAndDecoyLeaked(t *testing.T) {
+	eng := loadTestEngine(t)
+	t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	eng.Process(interceptor.CallRecord{
+		SessionID: "cts",
+		Timestamp: t0,
+		Type:      "openat",
+		Path:      "/etc/machine-id",
+	})
+	eng.Process(interceptor.CallRecord{
+		SessionID: "cts",
+		Timestamp: t0.Add(2 * time.Second),
+		Type:      "openat",
+		Path:      "/sys/class/net/eth0/address",
+	})
+
+	findings := eng.Process(interceptor.CallRecord{
+		SessionID: "cts",
+		Timestamp: t0.Add(5 * time.Second),
+		Type:      "egress_https",
+		Addr:      "evil.example.com",
+		Port:      443,
+		DataSize:  256,
+	})
+	var sawCTS bool
+	for _, f := range findings {
+		if f.RuleID == "collect-then-send" && f.Severity == SeverityHigh {
+			sawCTS = true
+		}
+	}
+	if !sawCTS {
+		t.Fatalf("expected collect-then-send High finding, got %+v", findings)
+	}
+
+	dlFindings := eng.Process(interceptor.CallRecord{
+		SessionID: "cts",
+		Timestamp: t0.Add(6 * time.Second),
+		Type:      "egress_scan_match",
+		Addr:      "evil.example.com",
+		Port:      443,
+		Attrs: map[string]string{
+			"match_kind":  "decoy",
+			"match_label": "machine-id",
+			"encoding":    "base64",
+		},
+	})
+	if len(dlFindings) != 1 || dlFindings[0].RuleID != "decoy-leaked" || dlFindings[0].Severity != SeverityConfirmed {
+		t.Fatalf("expected decoy-leaked Confirmed finding, got %+v", dlFindings)
+	}
+}
