@@ -8,14 +8,16 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/local/gbrl/internal/capture"
-	"github.com/local/gbrl/internal/capture/ptrace"
 	"github.com/local/gbrl/internal/detector"
 	"github.com/local/gbrl/internal/interceptor"
+	"github.com/local/gbrl/internal/policy"
 	"github.com/local/gbrl/internal/session"
 	"github.com/local/gbrl/internal/store"
 )
@@ -40,6 +42,7 @@ func runCmd(
 		timeout  time.Duration
 		jsonOut  bool
 		decoys   stringSliceFlag
+		allows   stringSliceFlag
 	)
 
 	fs.StringVar(&profile, "profile", "default", "policy or watch profile name")
@@ -50,6 +53,7 @@ func runCmd(
 	fs.DurationVar(&timeout, "timeout", defaultWatchTimeout, "maximum watch duration")
 	fs.BoolVar(&jsonOut, "json", false, "emit machine-readable JSON output")
 	fs.Var(&decoys, "decoy", "decoy file path (repeatable or comma-separated)")
+	fs.Var(&allows, "allow", "scoped capability grant (e.g., git-push, toolchain=/opt/rust)")
 
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -61,45 +65,63 @@ func runCmd(
 		return 1
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	profilesPath := ""
+	if rulesDir != "" {
+		profilesPath = filepath.Join(rulesDir, "profiles.yaml")
+	}
+	prof, err := policy.ResolveProfile(profilesPath, profile)
+	if err != nil {
+		fmt.Fprintf(stderr, "gbrl-watch run: %v\n", err)
+		return 1
+	}
+
+	var parsedGrants []policy.Grant
+	for _, rawAllow := range allows {
+		g, parseErr := policy.ParseGrant(rawAllow)
+		if parseErr != nil {
+			fmt.Fprintf(stderr, "gbrl-watch run: %v\n", parseErr)
+			return 1
+		}
+		parsedGrants = append(parsedGrants, g)
+	}
+	for _, warnMsg := range policy.ApplyGrants(&prof, parsedGrants) {
+		fmt.Fprintf(stderr, "gbrl-watch WARNING: %s\n", warnMsg)
+	}
+
+	sigCtx, sigCancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer sigCancel()
+	ctx, cancel := context.WithTimeout(sigCtx, timeout)
 	defer cancel()
 
-	targetCmd := rest[0]
-	targetArgs := rest[1:]
-	if _, isPtrace := backend.(*ptrace.Tracer); isPtrace && targetCmd != "__init" {
-		if selfExe, err := os.Executable(); err == nil {
-			initArgs := []string{"__init"}
-			if workDir != "" {
-				initArgs = append(initArgs, "-workdir", workDir)
-			}
-			initArgs = append(initArgs, targetCmd)
-			initArgs = append(initArgs, targetArgs...)
-			targetCmd = selfExe
-			targetArgs = initArgs
-		}
+	targetCmd, targetArgs, cleanupSandbox, err := prepareContainedLaunch(backend, prof, workDir, rest[0], rest[1:])
+	if err != nil {
+		fmt.Fprintf(stderr, "gbrl-watch run: containment setup failed (fail-closed): %v\n", err)
+		return 1
 	}
+	defer cleanupSandbox()
 
 	sessionID := fmt.Sprintf("sess-%d", time.Now().UTC().UnixNano())
 	startedAt := time.Now().UTC()
 
 	eng := loadWatchDetector(rulesDir)
 	detRec := &observeRecorder{
-		sessionID: sessionID,
-		engine:    eng,
-		alertLog:  alertLog,
+		sessionID:  sessionID,
+		engine:     eng,
+		alertLog:   alertLog,
 		downstream: recorder,
 	}
 
 	spec := capture.LaunchSpec{
-		Command: targetCmd,
-		Args:    targetArgs,
-		WorkDir: workDir,
-		Env:     os.Environ(),
-		Profile: profile,
-		Decoys:  decoys,
-		Stdin:   os.Stdin,
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
+		Command:      targetCmd,
+		Args:         targetArgs,
+		WorkDir:      workDir,
+		Env:          os.Environ(),
+		Profile:      prof.Name,
+		Decoys:       decoys,
+		BlockEvasion: prof.SeccompBlock,
+		Stdin:        os.Stdin,
+		Stdout:       os.Stdout,
+		Stderr:       os.Stderr,
 	}
 
 	mgr := &session.Manager{
@@ -117,7 +139,7 @@ func runCmd(
 	vr := detector.ComputeVerdict(findings, sum.Capabilities, sum.Lost)
 
 	if dbPath != "" {
-		if persistErr := persistSession(dbPath, sessionID, rest[0], profile, startedAt, endedAt, sum, findings); persistErr != nil {
+		if persistErr := persistSession(dbPath, sessionID, rest[0], prof.Name, startedAt, endedAt, sum, findings, parsedGrants); persistErr != nil {
 			fmt.Fprintf(stderr, "gbrl-watch run: persist session: %v\n", persistErr)
 			return 1
 		}
@@ -218,6 +240,7 @@ func persistSession(
 	startedAt, endedAt time.Time,
 	sum session.Summary,
 	findings []detector.Finding,
+	grants []policy.Grant,
 ) error {
 	st, err := store.Open(dbPath)
 	if err != nil {
@@ -256,6 +279,17 @@ func persistSession(
 		})
 	}
 
+	grantRecs := make([]store.GrantRecord, 0, len(grants))
+	for _, g := range grants {
+		grantRecs = append(grantRecs, store.GrantRecord{
+			SessionID:     sessionID,
+			Subject:       g.Raw,
+			ResourceClass: g.Kind,
+			Action:        "allow",
+			CreatedAt:     startedAt,
+		})
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -274,5 +308,6 @@ func persistSession(
 		Events:   events,
 		Flows:    flows,
 		Findings: findingRecs,
+		Grants:   grantRecs,
 	})
 }

@@ -36,12 +36,14 @@ func doctorCmd(args []string, backend capture.Backend, stdout, stderr io.Writer)
 		return 1
 	}
 	preflight := containlinux.RunPreflight()
+	smoke := runDoctorSmokeTests(ctx, backend)
+	allChecks := append(preflight.Checks, smoke...)
 
 	if jsonOut {
 		payload := map[string]any{
 			"capabilities":   caps,
 			"kernel_version": preflight.KernelVersion,
-			"checks":         preflight.Checks,
+			"checks":         allChecks,
 		}
 		if err := json.NewEncoder(stdout).Encode(payload); err != nil {
 			fmt.Fprintf(stderr, "gbrl-watch doctor: encode json: %v\n", err)
@@ -51,7 +53,7 @@ func doctorCmd(args []string, backend capture.Backend, stdout, stderr io.Writer)
 	}
 
 	fmt.Fprintf(stdout, "capabilities: %s\n", caps.String())
-	for _, c := range preflight.Checks {
+	for _, c := range allChecks {
 		fmt.Fprintf(stdout, "[%s] %-16s %s\n", c.Status, c.Name, c.Detail)
 	}
 	return 0
