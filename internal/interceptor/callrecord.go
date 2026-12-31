@@ -20,6 +20,7 @@ type EngineType string
 const (
 	EngineWASM     EngineType = "wasm"
 	EnginePtrace   EngineType = "ptrace"
+	EngineProxy    EngineType = "proxy"
 	EngineEBPF     EngineType = "ebpf"
 	EngineFSEvents EngineType = "fsevents"
 	EngineETW      EngineType = "etw"
