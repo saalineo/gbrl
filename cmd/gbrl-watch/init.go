@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 
 	containlinux "github.com/local/gbrl/internal/contain/linux"
+	"github.com/local/gbrl/internal/egress"
 )
 
 func initCmd(args []string, stdout, stderr io.Writer) int {
@@ -23,6 +25,7 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 		homeDir      string
 		roList       string
 		rwList       string
+		proxySock    string
 		enforce      bool
 		useLandlock  bool
 		blockSeccomp bool
@@ -31,6 +34,7 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&homeDir, "home", "", "sandbox home directory for Landlock RW rule")
 	fs.StringVar(&roList, "ro", "", "comma-separated extra read-only paths for Landlock")
 	fs.StringVar(&rwList, "rw", "", "comma-separated extra read-write paths for Landlock")
+	fs.StringVar(&proxySock, "proxy-sock", "", "Unix socket path for 127.0.0.1:3128 egress forwarder")
 	fs.BoolVar(&enforce, "enforce", false, "fail closed if containment primitives fail to apply")
 	fs.BoolVar(&useLandlock, "landlock", false, "apply Landlock filesystem restrictions before exec")
 	fs.BoolVar(&blockSeccomp, "block-seccomp", false, "install standalone blocking seccomp filter instead of trace filter")
@@ -82,6 +86,33 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "gbrl-watch __init: %v\n", err)
 			return 1
 		}
+	}
+
+	if proxySock != "" {
+		fwd, fwdErr := egress.StartForwarder(egress.DefaultForwarderAddr, proxySock)
+		if fwdErr != nil {
+			fmt.Fprintf(stderr, "gbrl-watch __init: %v\n", fwdErr)
+			return 1
+		}
+		defer fwd.Close()
+
+		for k, v := range egress.ProxyEnv(fwd.Addr()) {
+			_ = os.Setenv(k, v)
+		}
+
+		cmd := exec.Command(targetPath, rest[1:]...)
+		cmd.Stdin = os.Stdin
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		if err := cmd.Run(); err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				return exitErr.ExitCode()
+			}
+			fmt.Fprintf(stderr, "gbrl-watch __init: run %q: %v\n", targetPath, err)
+			return 1
+		}
+		return 0
 	}
 
 	if err := syscall.Exec(targetPath, rest, os.Environ()); err != nil {

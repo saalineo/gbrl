@@ -102,15 +102,16 @@ func prepareContainedLaunch(
 	}
 
 	bwrapArgs, err := containlinux.BuildBwrapArgs(containlinux.BwrapConfig{
-		Profile:      prof.Name,
-		Workspace:    ws,
-		Layout:       layout,
-		AllowNet:     prof.Network == "allow",
-		AllowPathsRO: prof.AllowRO,
-		AllowPathsRW: prof.AllowRW,
-		AllowedEnv:   allowedEnv,
-		SelfExe:      selfExe,
-		TargetExe:    resolvedTarget,
+		Profile:              prof.Name,
+		Workspace:            ws,
+		Layout:               layout,
+		AllowNet:             prof.Network == "allow",
+		AllowPathsRO:         prof.AllowRO,
+		AllowPathsRW:         prof.AllowRW,
+		AllowedEnv:           allowedEnv,
+		SelfExe:              selfExe,
+		TargetExe:            resolvedTarget,
+		MaskWorkspaceSecrets: prof.Containment && !prof.AllowWorkspaceSecrets,
 	}, append([]string{selfExe}, initArgs...))
 	if err != nil {
 		cleanup()

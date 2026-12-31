@@ -4,7 +4,9 @@ package linux
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -101,5 +103,40 @@ func TestVerifyBwrapLoopback(t *testing.T) {
 			t.Skipf("userns/bwrap blocked by outer host/sandbox: %v", err)
 		}
 		t.Fatalf("VerifyBwrapLoopback: %v", err)
+	}
+}
+
+func TestBuildBwrapArgs_WorkspaceSecretMasking(t *testing.T) {
+	baseDir := t.TempDir()
+	layout, err := PrepareSandboxLayout("balanced", baseDir, nil)
+	if err != nil {
+		t.Fatalf("PrepareSandboxLayout: %v", err)
+	}
+	defer layout.Cleanup()
+
+	ws := t.TempDir()
+	for _, name := range []string{".env", "tls.pem", "server.key", "id_ed25519", "main.go"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	args, err := BuildBwrapArgs(BwrapConfig{
+		Profile:              "balanced",
+		Workspace:            ws,
+		Layout:               layout,
+		MaskWorkspaceSecrets: true,
+	}, []string{"/bin/true"})
+	if err != nil {
+		t.Fatalf("BuildBwrapArgs: %v", err)
+	}
+	joined := strings.Join(args, " ")
+	for _, secret := range []string{".env", "tls.pem", "server.key", "id_ed25519"} {
+		if !strings.Contains(joined, "--ro-bind /dev/null "+filepath.Join(ws, secret)) {
+			t.Errorf("expected secret %s masked with /dev/null in %s", secret, joined)
+		}
+	}
+	if strings.Contains(joined, "--ro-bind /dev/null "+filepath.Join(ws, "main.go")) {
+		t.Errorf("main.go should not be masked")
 	}
 }

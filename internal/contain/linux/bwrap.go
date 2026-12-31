@@ -17,15 +17,17 @@ import (
 // BwrapConfig describes the bubblewrap sandbox parameters for balanced and
 // strict containment profiles.
 type BwrapConfig struct {
-	Profile      string
-	Workspace    string
-	Layout       *SandboxLayout
-	AllowNet     bool
-	AllowPathsRO []string
-	AllowPathsRW []string
-	AllowedEnv   map[string]string
-	SelfExe      string
-	TargetExe    string
+	Profile              string
+	Workspace            string
+	Layout               *SandboxLayout
+	AllowNet             bool
+	AllowPathsRO         []string
+	AllowPathsRW         []string
+	AllowedEnv           map[string]string
+	SelfExe              string
+	TargetExe            string
+	MaskWorkspaceSecrets bool
+	ProxySocket          string
 }
 
 // BuildBwrapArgs constructs the bubblewrap CLI arguments for balanced or strict
@@ -91,6 +93,20 @@ func BuildBwrapArgs(cfg BwrapConfig, command []string) ([]string, error) {
 		absWorkspace = abs
 		args = append(args, "--bind", absWorkspace, absWorkspace)
 		args = append(args, "--chdir", absWorkspace)
+
+		if cfg.MaskWorkspaceSecrets {
+			secrets, err := FindWorkspaceSecrets(absWorkspace)
+			if err != nil {
+				return nil, fmt.Errorf("bwrap: scan workspace secrets: %w", err)
+			}
+			for _, secPath := range secrets {
+				args = append(args, "--ro-bind", "/dev/null", secPath)
+			}
+		}
+	}
+
+	if cfg.ProxySocket != "" {
+		args = append(args, "--dir", "/run/gbrl", "--bind", cfg.ProxySocket, "/run/gbrl/proxy.sock")
 	}
 
 	seenRO := make(map[string]struct{})
@@ -201,4 +217,41 @@ func isUnderDir(path, dir string) bool {
 	cleanPath := filepath.Clean(path)
 	cleanDir := filepath.Clean(dir)
 	return cleanPath == cleanDir || strings.HasPrefix(cleanPath, cleanDir+string(filepath.Separator))
+}
+
+// FindWorkspaceSecrets returns absolute paths to sensitive files (.env, .env.*,
+// *.pem, *.key, id_*) inside workspace so they can be masked in balanced/strict mode.
+func FindWorkspaceSecrets(workspace string) ([]string, error) {
+	var secrets []string
+	err := filepath.WalkDir(workspace, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == ".git" || name == "node_modules" || name == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if isWorkspaceSecretName(name) {
+			secrets = append(secrets, path)
+		}
+		return nil
+	})
+	sort.Strings(secrets)
+	return secrets, err
+}
+
+func isWorkspaceSecretName(name string) bool {
+	if name == ".env" || strings.HasPrefix(name, ".env.") {
+		return true
+	}
+	if strings.HasSuffix(name, ".pem") || strings.HasSuffix(name, ".key") {
+		return true
+	}
+	if strings.HasPrefix(name, "id_") {
+		return true
+	}
+	return false
 }

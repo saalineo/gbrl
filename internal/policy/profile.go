@@ -18,9 +18,10 @@ type ContainmentProfile struct {
 	Landlock     bool     `yaml:"landlock" json:"landlock"`
 	SeccompBlock bool     `yaml:"seccomp_block" json:"seccomp_block"`
 	Network      string   `yaml:"network" json:"network"`
-	AllowRO      []string `yaml:"allow_ro" json:"allow_ro,omitempty"`
-	AllowRW      []string `yaml:"allow_rw" json:"allow_rw,omitempty"`
-	AllowEnv     []string `yaml:"allow_env" json:"allow_env,omitempty"`
+	AllowRO               []string `yaml:"allow_ro" json:"allow_ro,omitempty"`
+	AllowRW               []string `yaml:"allow_rw" json:"allow_rw,omitempty"`
+	AllowEnv              []string `yaml:"allow_env" json:"allow_env,omitempty"`
+	AllowWorkspaceSecrets bool     `yaml:"allow_workspace_secrets" json:"allow_workspace_secrets,omitempty"`
 }
 
 // Grant represents a parsed --allow capability grant applied to a profile.
@@ -176,6 +177,14 @@ func ParseGrant(raw string) (Grant, error) {
 			Dangerous: true,
 			Warning:   "DANGEROUS GRANT: dbus exposes host desktop session bus to the sandbox",
 		}, nil
+	case "workspace-secrets":
+		return Grant{
+			Kind:      "workspace-secrets",
+			Value:     "workspace-secrets",
+			Raw:       trimmed,
+			Dangerous: true,
+			Warning:   "DANGEROUS GRANT: workspace-secrets exposes .env, *.pem, *.key, and id_* files inside workspace",
+		}, nil
 	default:
 		return Grant{}, fmt.Errorf("unsupported --allow grant %q", trimmed)
 	}
@@ -197,6 +206,8 @@ func ApplyGrants(prof *ContainmentProfile, grants []Grant) []string {
 			prof.AllowRW = append(prof.AllowRW, g.Value)
 		case "env":
 			prof.AllowEnv = append(prof.AllowEnv, g.Value)
+		case "workspace-secrets":
+			prof.AllowWorkspaceSecrets = true
 		}
 	}
 	return warnings
