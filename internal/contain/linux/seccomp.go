@@ -41,6 +41,28 @@ var tracedSyscalls = []uint32{
 	unix.SYS_SENDMMSG,
 	unix.SYS_UNLINKAT,
 	unix.SYS_RENAMEAT2,
+	unix.SYS_IO_URING_SETUP,
+	unix.SYS_IO_URING_ENTER,
+	unix.SYS_IO_URING_REGISTER,
+	unix.SYS_PTRACE,
+	unix.SYS_BPF,
+	unix.SYS_KEXEC_LOAD,
+	unix.SYS_KEXEC_FILE_LOAD,
+	unix.SYS_PROCESS_VM_READV,
+}
+
+var enosysBlockedSyscalls = []uint32{
+	unix.SYS_IO_URING_SETUP,
+	unix.SYS_IO_URING_ENTER,
+	unix.SYS_IO_URING_REGISTER,
+}
+
+var epermBlockedSyscalls = []uint32{
+	unix.SYS_PTRACE,
+	unix.SYS_BPF,
+	unix.SYS_KEXEC_LOAD,
+	unix.SYS_KEXEC_FILE_LOAD,
+	unix.SYS_PROCESS_VM_READV,
 }
 
 var benignIoctlRequests = []uint32{
@@ -136,6 +158,69 @@ func InstallTraceSeccomp() error {
 		Filter: &filter[0],
 	}
 
+	if err := unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&prog)), 0, 0); err != nil {
+		return fmt.Errorf("seccomp: PR_SET_SECCOMP: %w", err)
+	}
+	return nil
+}
+
+// BuildBlockSeccompFilter constructs a standalone classic BPF seccomp filter
+// that returns ENOSYS for io_uring_* syscalls and EPERM for ptrace, bpf,
+// kexec_load, kexec_file_load, and process_vm_readv.
+func BuildBlockSeccompFilter() []unix.SockFilter {
+	nEnosys := len(enosysBlockedSyscalls)
+	nEperm := len(epermBlockedSyscalls)
+
+	// Layout:
+	//   [0..1] arch check
+	//   [2..3] x32 check
+	//   [4..4+nEnosys-1] -> enosys
+	//   [4+nEnosys..4+nEnosys+nEperm-1] -> eperm
+	//   [allow]
+	//   [enosys]
+	//   [eperm]
+	//   [kill]
+	total := 4 + nEnosys + nEperm + 4
+	allowIdx := uint8(total - 4)
+	enosysIdx := uint8(total - 3)
+	epermIdx := uint8(total - 2)
+	killIdx := uint8(total - 1)
+	_ = allowIdx
+
+	prog := make([]unix.SockFilter, 0, total)
+	prog = append(prog, bpfStmt(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataOffsetArch))
+	prog = append(prog, bpfJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AUDIT_ARCH_X86_64, 0, killIdx-2))
+	prog = append(prog, bpfStmt(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataOffsetNR))
+	prog = append(prog, bpfJump(unix.BPF_JMP|unix.BPF_JGE|unix.BPF_K, x32SyscallBit, killIdx-4, 0))
+
+	for _, nr := range enosysBlockedSyscalls {
+		cur := uint8(len(prog))
+		prog = append(prog, bpfJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, nr, enosysIdx-cur-1, 0))
+	}
+	for _, nr := range epermBlockedSyscalls {
+		cur := uint8(len(prog))
+		prog = append(prog, bpfJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, nr, epermIdx-cur-1, 0))
+	}
+
+	prog = append(prog,
+		bpfStmt(unix.BPF_RET|unix.BPF_K, unix.SECCOMP_RET_ALLOW),
+		bpfStmt(unix.BPF_RET|unix.BPF_K, unix.SECCOMP_RET_ERRNO|uint32(unix.ENOSYS)),
+		bpfStmt(unix.BPF_RET|unix.BPF_K, unix.SECCOMP_RET_ERRNO|uint32(unix.EPERM)),
+		bpfStmt(unix.BPF_RET|unix.BPF_K, unix.SECCOMP_RET_KILL_PROCESS),
+	)
+	return prog
+}
+
+// InstallBlockSeccomp installs the standalone evasion-blocking seccomp filter.
+func InstallBlockSeccomp() error {
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("seccomp: PR_SET_NO_NEW_PRIVS: %w", err)
+	}
+	filter := BuildBlockSeccompFilter()
+	prog := unix.SockFprog{
+		Len:    uint16(len(filter)),
+		Filter: &filter[0],
+	}
 	if err := unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&prog)), 0, 0); err != nil {
 		return fmt.Errorf("seccomp: PR_SET_SECCOMP: %w", err)
 	}

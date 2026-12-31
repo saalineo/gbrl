@@ -92,3 +92,23 @@ func TestBuildTraceSeccompFilter_InstructionCountAndActions(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildBlockSeccompFilter_Actions(t *testing.T) {
+	filter := BuildBlockSeccompFilter()
+	wantEnosys := unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)
+	wantEperm := unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)
+
+	for _, nr := range enosysBlockedSyscalls {
+		if got := evalSeccompBPF(t, filter, unix.AUDIT_ARCH_X86_64, nr, 0); got != wantEnosys {
+			t.Fatalf("syscall %d = %#x, want SECCOMP_RET_ERRNO|ENOSYS (%#x)", nr, got, wantEnosys)
+		}
+	}
+	for _, nr := range epermBlockedSyscalls {
+		if got := evalSeccompBPF(t, filter, unix.AUDIT_ARCH_X86_64, nr, 0); got != wantEperm {
+			t.Fatalf("syscall %d = %#x, want SECCOMP_RET_ERRNO|EPERM (%#x)", nr, got, wantEperm)
+		}
+	}
+	if got := evalSeccompBPF(t, filter, unix.AUDIT_ARCH_X86_64, unix.SYS_READ, 0); got != unix.SECCOMP_RET_ALLOW {
+		t.Fatalf("SYS_READ = %#x, want SECCOMP_RET_ALLOW", got)
+	}
+}

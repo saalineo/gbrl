@@ -117,6 +117,26 @@ func decodeSyscallEntry(tid int, regs *unix.PtraceRegs, st *threadState) interce
 	case unix.SYS_IOCTL:
 		rec.Type = "ioctl"
 		decodeIoctl(int32(regs.Rdi), regs.Rsi, &rec)
+	case unix.SYS_IO_URING_SETUP:
+		rec.Type = "io_uring_setup"
+	case unix.SYS_IO_URING_ENTER:
+		rec.Type = "io_uring_enter"
+	case unix.SYS_IO_URING_REGISTER:
+		rec.Type = "io_uring_register"
+	case unix.SYS_PTRACE:
+		rec.Type = "ptrace"
+	case unix.SYS_BPF:
+		rec.Type = "bpf"
+	case unix.SYS_KEXEC_LOAD:
+		rec.Type = "kexec_load"
+	case unix.SYS_KEXEC_FILE_LOAD:
+		rec.Type = "kexec_file_load"
+	case unix.SYS_PROCESS_VM_READV:
+		rec.Type = "process_vm_readv"
+		if rec.Attrs == nil {
+			rec.Attrs = make(map[string]string)
+		}
+		rec.Attrs["target_pid"] = fmt.Sprintf("%d", int32(regs.Rdi))
 	default:
 		rec.Type = fmt.Sprintf("sys_%d", regs.Orig_rax)
 	}

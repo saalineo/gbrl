@@ -115,9 +115,10 @@ func (t *Tracer) Start(ctx context.Context, spec capture.LaunchSpec) (capture.Se
 
 	runCtx, cancel := context.WithCancel(ctx)
 	s := &Session{
-		events: make(chan interceptor.CallRecord, defaultEventBufSize),
-		done:   make(chan struct{}),
-		cancel: cancel,
+		events:       make(chan interceptor.CallRecord, defaultEventBufSize),
+		done:         make(chan struct{}),
+		cancel:       cancel,
+		blockEvasion: spec.BlockEvasion || spec.Profile == "balanced" || spec.Profile == "strict",
 	}
 
 	started := make(chan error, 1)
@@ -132,12 +133,13 @@ func (t *Tracer) Start(ctx context.Context, spec capture.LaunchSpec) (capture.Se
 
 // Session represents an active ptrace-monitored process tree.
 type Session struct {
-	events   chan interceptor.CallRecord
-	lost     atomic.Uint64
-	pgid     atomic.Int64
-	done     chan struct{}
-	cancel   context.CancelFunc
-	stopOnce sync.Once
+	events       chan interceptor.CallRecord
+	lost         atomic.Uint64
+	pgid         atomic.Int64
+	done         chan struct{}
+	cancel       context.CancelFunc
+	stopOnce     sync.Once
+	blockEvasion bool
 }
 
 // Events returns the channel of captured syscall records.
@@ -209,6 +211,9 @@ func (s *Session) runTracer(ctx context.Context, spec capture.LaunchSpec, starte
 
 	rootPID := cmd.Process.Pid
 	s.pgid.Store(int64(rootPID))
+	defer func() {
+		_ = syscall.Kill(-rootPID, syscall.SIGKILL)
+	}()
 	started <- nil
 
 	var ws unix.WaitStatus
@@ -326,8 +331,34 @@ func (s *Session) handleSeccompStop(st *threadState, wpid int) {
 		return
 	}
 	rec := decodeSyscallEntry(wpid, &regs, st)
+	if s.blockEvasion {
+		if denyErrno := evasionDenyErrno(&regs, st); denyErrno != 0 {
+			regs.Orig_rax = ^uint64(0)
+			regs.Rax = ^uint64(denyErrno - 1)
+			if err := unix.PtraceSetRegs(wpid, &regs); err == nil {
+				rec.Decision = interceptor.DecisionDeny
+				rec.Errno = int32(denyErrno)
+				rec.Result = -int64(denyErrno)
+			}
+		}
+	}
 	st.awaitingExit = true
 	st.pendingSyscall = &rec
+}
+
+func evasionDenyErrno(regs *unix.PtraceRegs, st *threadState) unix.Errno {
+	switch regs.Orig_rax {
+	case unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER:
+		return unix.ENOSYS
+	case unix.SYS_PTRACE, unix.SYS_BPF, unix.SYS_KEXEC_LOAD, unix.SYS_KEXEC_FILE_LOAD:
+		return unix.EPERM
+	case unix.SYS_PROCESS_VM_READV:
+		targetPID := int(int32(regs.Rdi))
+		if st == nil || targetPID != st.tgid {
+			return unix.EPERM
+		}
+	}
+	return 0
 }
 
 func (s *Session) handleSyscallExit(st *threadState, wpid int) {

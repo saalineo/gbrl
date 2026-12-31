@@ -62,15 +62,16 @@ func (c Capabilities) String() string {
 
 // LaunchSpec defines the OS-agnostic target process and monitoring setup.
 type LaunchSpec struct {
-	Command string
-	Args    []string
-	WorkDir string
-	Env     []string
-	Profile string
-	Decoys  []string
-	Stdin   io.Reader `json:"-"`
-	Stdout  io.Writer `json:"-"`
-	Stderr  io.Writer `json:"-"`
+	Command      string
+	Args         []string
+	WorkDir      string
+	Env          []string
+	Profile      string
+	Decoys       []string
+	BlockEvasion bool
+	Stdin        io.Reader `json:"-"`
+	Stdout       io.Writer `json:"-"`
+	Stderr       io.Writer `json:"-"`
 }
 
 // Backend is an OS-agnostic capture provider capable of probing host
