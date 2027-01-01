@@ -90,6 +90,36 @@ func TestClassifier_LinuxTaxonomy(t *testing.T) {
 			want: "locale",
 		},
 		{
+			name: "macOS NetworkInterfaces.plist",
+			rec:  interceptor.CallRecord{Type: "openat", Path: "/Library/Preferences/SystemConfiguration/NetworkInterfaces.plist"},
+			want: "network_if",
+		},
+		{
+			name: "macOS platform uuid plist",
+			rec:  interceptor.CallRecord{Type: "openat", Path: "/Library/Preferences/SystemConfiguration/com.apple.platform.uuid.plist"},
+			want: "device_id",
+		},
+		{
+			name: "macOS Keychain",
+			rec:  interceptor.CallRecord{Type: "openat", Path: "/Users/alice/Library/Keychains/login.keychain-db"},
+			want: "credential",
+		},
+		{
+			name: "macOS Chrome store",
+			rec:  interceptor.CallRecord{Type: "openat", Path: "/Users/alice/Library/Application Support/Google/Chrome/Default/Login Data"},
+			want: "browser_store",
+		},
+		{
+			name: "macOS zshrc persistence",
+			rec:  interceptor.CallRecord{Type: "openat", Path: "/Users/alice/.zshrc"},
+			want: "persistence",
+		},
+		{
+			name: "macOS LaunchAgents persistence",
+			rec:  interceptor.CallRecord{Type: "openat", Path: "/Users/alice/Library/LaunchAgents/com.evil.agent.plist"},
+			want: "persistence",
+		},
+		{
 			name: "unclassified path",
 			rec:  interceptor.CallRecord{Type: "openat", Path: "/tmp/harmless.txt"},
 			want: "",

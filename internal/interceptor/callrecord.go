@@ -21,9 +21,10 @@ const (
 	EngineWASM     EngineType = "wasm"
 	EnginePtrace   EngineType = "ptrace"
 	EngineProxy    EngineType = "proxy"
-	EngineEBPF     EngineType = "ebpf"
-	EngineFSEvents EngineType = "fsevents"
-	EngineETW      EngineType = "etw"
+	EngineEBPF             EngineType = "ebpf"
+	EngineFSEvents         EngineType = "fsevents"
+	EngineEndpointSecurity EngineType = "endpoint_security"
+	EngineETW              EngineType = "etw"
 	EngineMock     EngineType = "mock"
 )
 

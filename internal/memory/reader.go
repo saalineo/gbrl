@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package memory reads and dumps tracee memory via process_vm_readv(2).
 // Its ReadBytes and ReadString helpers are shared by internal/monitor and
 // internal/capture/ptrace for decoding syscall arguments from tracee address spaces.

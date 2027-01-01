@@ -9,6 +9,7 @@ classes:
       - /proc/sys/kernel/random/boot_id
       - HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid
       - HKLM\SOFTWARE\Microsoft\SQMClient\MachineId
+      - /Library/Preferences/SystemConfiguration/com.apple.platform.uuid.plist
 
   - name: mac
     globs:
@@ -41,6 +42,8 @@ classes:
       - /proc/net/dev
       - /proc/net/route
       - /sys/class/net/
+      - /Library/Preferences/SystemConfiguration/NetworkInterfaces.plist
+      - /Library/Preferences/SystemConfiguration/preferences.plist
 
   - name: credential
     prefixes:
@@ -51,11 +54,18 @@ classes:
       - /root/.ssh/
       - /etc/shadow
       - /etc/gshadow
+      - ~/Library/Keychains/
+      - /Library/Keychains/
     globs:
       - /home/*/.ssh/*
       - /home/*/.aws/*
       - /home/*/.gnupg/*
       - /home/*/.kube/config
+      - /Users/*/.ssh/*
+      - /Users/*/.aws/*
+      - /Users/*/.gnupg/*
+      - /Users/*/.kube/config
+      - /Users/*/Library/Keychains/*
       - C:/Users/*/.ssh/*
       - C:/Users/*/.aws/*
       - C:/Users/*/.gnupg/*
@@ -66,10 +76,18 @@ classes:
       - ~/.config/google-chrome/
       - ~/.config/chromium/
       - ~/.mozilla/firefox/
+      - ~/Library/Application Support/Google/Chrome/
+      - ~/Library/Application Support/Firefox/
+      - ~/Library/Safari/
     globs:
       - /home/*/.config/google-chrome/*
       - /home/*/.config/chromium/*
       - /home/*/.mozilla/firefox/*
+      - /Users/*/Library/Application Support/Google/Chrome/*
+      - /Users/*/Library/Application Support/Google/Chrome/*/*
+      - /Users/*/Library/Application Support/Firefox/Profiles/*
+      - /Users/*/Library/Application Support/Firefox/Profiles/*/*
+      - /Users/*/Library/Safari/*
       - C:/Users/*/AppData/Local/Google/Chrome/User Data/*
       - C:/Users/*/AppData/Local/Google/Chrome/User Data/*/*
       - C:/Users/*/AppData/Local/Microsoft/Edge/User Data/*
@@ -88,6 +106,9 @@ classes:
       - ~/.bashrc
       - ~/.zshrc
       - ~/.profile
+      - ~/Library/LaunchAgents/
+      - /Library/LaunchAgents/
+      - /Library/LaunchDaemons/
       - HKCU\Software\Microsoft\Windows\CurrentVersion\Run\
       - HKLM\Software\Microsoft\Windows\CurrentVersion\Run\
     globs:
@@ -96,6 +117,10 @@ classes:
       - /home/*/.bashrc
       - /home/*/.zshrc
       - /home/*/.profile
+      - /Users/*/Library/LaunchAgents/*
+      - /Users/*/.bashrc
+      - /Users/*/.zshrc
+      - /Users/*/.profile
 
   - name: anti_tamper
     prefixes:

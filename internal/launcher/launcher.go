@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package launcher spawns tracee processes under ptrace and Linux namespaces.
 package launcher
 
@@ -10,14 +12,6 @@ import (
 
 const nobodyUID = 65534
 const nobodyGID = 65534
-
-type Config struct {
-	Args           []string
-	WorkDir        string
-	IsolateMount   bool
-	IsolateNetwork bool
-	IsolatePID     bool
-}
 
 // Start spawns the tracee halted at its first ptrace stop and returns its PID.
 func Start(cfg Config) (int, error) {

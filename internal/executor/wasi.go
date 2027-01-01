@@ -3,12 +3,12 @@ package executor
 import (
 	"context"
 	"crypto/rand"
+	"os"
 	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
-	"golang.org/x/sys/unix"
 
 	"github.com/local/gbrl/internal/interceptor"
 )
@@ -297,16 +297,16 @@ func writeToFD(fd int, p []byte) {
 	if len(p) == 0 {
 		return
 	}
-	for len(p) > 0 {
-		n, err := unix.Write(fd, p)
-		if n < 0 {
-			n = 0
-		}
-		if err != nil {
-			return
-		}
-		p = p[n:]
+	var f *os.File
+	switch fd {
+	case 1:
+		f = os.Stdout
+	case 2:
+		f = os.Stderr
+	default:
+		return
 	}
+	_, _ = f.Write(p)
 }
 
 // ─── WASI errno constants ──────────────────────────────────────────────────

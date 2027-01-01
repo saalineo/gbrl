@@ -14,7 +14,6 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/local/gbrl/internal/executor"
@@ -388,8 +387,7 @@ func (r *Runner) runNative(
 			select {
 			case <-ctx.Done():
 				timedOut.Store(true)
-				_ = syscall.Kill(-pid, syscall.SIGKILL)
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				killProcessTree(pid)
 			case <-done:
 			}
 		}()

@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/local/gbrl/internal/interceptor"
-	"golang.org/x/sys/unix"
 )
 
 // Deterministic CLI exit codes for gate verdicts and runtime/usage failures.
@@ -769,8 +768,8 @@ func shouldUseColor(w io.Writer, opt RenderOptions) bool {
 		return true
 	}
 	if f, ok := w.(*os.File); ok {
-		_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
-		return err == nil
+		fi, err := f.Stat()
+		return err == nil && (fi.Mode()&os.ModeCharDevice) != 0
 	}
 	return true
 }
