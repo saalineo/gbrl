@@ -1,0 +1,32 @@
+name: macOS CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  macos-build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: Build macOS binaries (arm64 and amd64)
+        run: |
+          GOOS=darwin GOARCH=arm64 go build -o bin/gbrl-watch-arm64 ./cmd/watch
+          GOOS=darwin GOARCH=amd64 go build -o bin/gbrl-watch-amd64 ./cmd/watch
+          GOOS=darwin GOARCH=arm64 go build -o bin/gbrl-gate-arm64 ./cmd/gate
+          GOOS=darwin GOARCH=amd64 go build -o bin/gbrl-gate-amd64 ./cmd/gate
+
+      - name: Run macOS Go unit tests
+        run: |
+          go test -race ./internal/capture/es/... ./internal/contain/darwin/... ./internal/detector/... ./internal/egress/... ./internal/policy/... ./internal/session/... ./internal/store/...
+
+      - name: Typecheck Swift extensions
+        run: |
+          swiftc -parse macos/GBRLWatchES/*.swift
+          swiftc -parse macos/GBRLWatchNet/*.swift
