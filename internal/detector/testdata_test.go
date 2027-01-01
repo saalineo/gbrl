@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -38,6 +39,9 @@ func runFixtureScript(t *testing.T, fixtureName, dir string) string {
 }
 
 func TestBenignDevFixture(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("benign_dev.sh requires a POSIX bash environment")
+	}
 	out := runFixtureScript(t, "benign_dev.sh", os.TempDir())
 	if !strings.Contains(out, "go version") {
 		t.Fatalf("expected 'go version' in fixture output, got:\n%s", out)

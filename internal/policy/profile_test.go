@@ -2,6 +2,7 @@ package policy
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -44,7 +45,11 @@ func TestParseAndApplyGrants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseGrant(git-push): %v", err)
 	}
-	gToolchain, err := ParseGrant("toolchain=/opt/rust")
+	toolchainPath := "/opt/rust"
+	if runtime.GOOS == "windows" {
+		toolchainPath = `C:\opt\rust`
+	}
+	gToolchain, err := ParseGrant("toolchain=" + toolchainPath)
 	if err != nil {
 		t.Fatalf("ParseGrant(toolchain): %v", err)
 	}
@@ -63,8 +68,8 @@ func TestParseAndApplyGrants(t *testing.T) {
 	if prof.Network != "allow" {
 		t.Errorf("expected network=allow after git-push grant, got %q", prof.Network)
 	}
-	if len(prof.AllowRO) != 1 || prof.AllowRO[0] != "/opt/rust" {
-		t.Errorf("AllowRO = %v, want [/opt/rust]", prof.AllowRO)
+	if len(prof.AllowRO) != 1 || prof.AllowRO[0] != toolchainPath {
+		t.Errorf("AllowRO = %v, want [%s]", prof.AllowRO, toolchainPath)
 	}
 	if len(prof.AllowRW) != 1 || prof.AllowRW[0] != "/var/run/docker.sock" {
 		t.Errorf("AllowRW = %v, want [/var/run/docker.sock]", prof.AllowRW)

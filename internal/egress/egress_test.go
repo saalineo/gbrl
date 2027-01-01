@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -186,7 +187,7 @@ func TestCA_LoadMintAndPurge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat ca.key: %v", err)
 	}
-	if keyInfo.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && keyInfo.Mode().Perm() != 0o600 {
 		t.Errorf("ca.key perms = %o, want 0600", keyInfo.Mode().Perm())
 	}
 

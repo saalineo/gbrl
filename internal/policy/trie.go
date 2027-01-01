@@ -56,5 +56,5 @@ func (t *Trie) IsAllowed(path string) bool {
 }
 
 func splitPath(path string) []string {
-	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
+	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
 }

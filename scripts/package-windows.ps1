@@ -9,8 +9,8 @@ $stage = Join-Path $OutDir "gbrl-windows-amd64"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "rules") | Out-Null
 
-go build -o (Join-Path $stage "gbrl-watch.exe") ./cmd/gbrl-watch
-go build -o (Join-Path $stage "gbrl-gate.exe") ./cmd/gbrl-gate
+go build -o (Join-Path $stage "gbrl-watch.exe") ./cmd/watch
+go build -o (Join-Path $stage "gbrl-gate.exe") ./cmd/gate
 Copy-Item -Path "rules/*.yaml" -Destination (Join-Path $stage "rules") -Force
 Copy-Item -Path "LICENSE","README.md" -Destination $stage -Force
 

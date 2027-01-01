@@ -24,8 +24,8 @@ mkdir -p "${APP_DIR}/Contents/MacOS" \
          "${APP_DIR}/Contents/PlugIns"
 
 # 1. Build universal Go CLI binary.
-GOOS=darwin GOARCH=arm64 go build -o "${OUT_DIR}/gbrl-watch-arm64" ./cmd/gbrl-watch
-GOOS=darwin GOARCH=amd64 go build -o "${OUT_DIR}/gbrl-watch-amd64" ./cmd/gbrl-watch
+GOOS=darwin GOARCH=arm64 go build -o "${OUT_DIR}/gbrl-watch-arm64" ./cmd/watch
+GOOS=darwin GOARCH=amd64 go build -o "${OUT_DIR}/gbrl-watch-amd64" ./cmd/watch
 lipo -create -output "${APP_DIR}/Contents/MacOS/gbrl-watch" \
   "${OUT_DIR}/gbrl-watch-arm64" "${OUT_DIR}/gbrl-watch-amd64"
 rm -f "${OUT_DIR}/gbrl-watch-arm64" "${OUT_DIR}/gbrl-watch-amd64"

@@ -88,7 +88,7 @@ func TestContain_UringProbeBlockedAndLogged(t *testing.T) {
 
 	// 2. Verify ptrace + seccomp-trace logs io_uring_setup with DecisionDeny.
 	watchBin := filepath.Join(binDir, "gbrl-watch")
-	if out, err := exec.Command("go", "build", "-o", watchBin, "../../../cmd/gbrl-watch").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", watchBin, "../../../cmd/watch").CombinedOutput(); err != nil {
 		t.Fatalf("build gbrl-watch: %v\n%s", err, string(out))
 	}
 

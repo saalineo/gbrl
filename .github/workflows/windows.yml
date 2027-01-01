@@ -17,8 +17,8 @@ jobs:
 
       - name: Build Windows binaries
         run: |
-          go build -o bin/gbrl-watch.exe ./cmd/gbrl-watch
-          go build -o bin/gbrl-gate.exe ./cmd/gbrl-gate
+          go build -o bin/gbrl-watch.exe ./cmd/watch
+          go build -o bin/gbrl-gate.exe ./cmd/gate
 
       - name: Run unit and detector tests
         run: |

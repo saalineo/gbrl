@@ -25,7 +25,7 @@ func BenchmarkWatchNative(b *testing.B) {
 
 func BenchmarkWatchPtraceSeccomp(b *testing.B) {
 	watchBin := filepath.Join(b.TempDir(), "gbrl-watch")
-	build := exec.Command("go", "build", "-o", watchBin, "../cmd/gbrl-watch")
+	build := exec.Command("go", "build", "-o", watchBin, "../cmd/watch")
 	if out, err := build.CombinedOutput(); err != nil {
 		b.Fatalf("build gbrl-watch: %v\n%s", err, out)
 	}

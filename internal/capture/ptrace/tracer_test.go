@@ -137,7 +137,7 @@ func buildWatchAndFixture(t *testing.T, fixture string) (string, string) {
 	watchBin := filepath.Join(binDir, "gbrl-watch")
 	fixBin := filepath.Join(binDir, fixture)
 
-	buildWatch := exec.Command("go", "build", "-o", watchBin, "../../../cmd/gbrl-watch")
+	buildWatch := exec.Command("go", "build", "-o", watchBin, "../../../cmd/watch")
 	if out, err := buildWatch.CombinedOutput(); err != nil {
 		t.Fatalf("build gbrl-watch: %v\n%s", err, out)
 	}

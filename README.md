@@ -6,110 +6,76 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=for-the-badge&logo=go" alt="Go 1.26">
-  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20WASM-brightgreen?style=for-the-badge&logo=linux" alt="Platform">
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20WASM-brightgreen?style=for-the-badge" alt="Platform">
   <img src="https://img.shields.io/badge/runtime-wazero%201.12-8A2BE2?style=for-the-badge" alt="Wazero">
   <img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="License">
 </p>
 
-**gbrl** (*General Binary Restractor & Logger*) is a behavioral security gate and syscall sandbox written in Go. Before you trust or install an unknown plugin, script, ELF binary, or WebAssembly module, `gbrl` executes it in an ephemeral sandbox, intercepts its system calls, scores its runtime behavior (`0–100`), and outputs a **Behavioral Nutrition Label** with a deterministic `PASS` / `WARN` / `BLOCK` verdict.
+**gbrl** (*General Binary Restractor & Logger*) is a cross-platform behavioral security gate, runtime containment sandbox, and syscall/egress monitor written in Go.
+
+It is built to stop untrusted **plugins, CLI tools, scripts, WebAssembly modules, and autonomous AI coding agents** from silently stealing credentials, fingerprinting hosts, encrypting files, or exfiltrating secrets over the network—both **before installation** (`gbrl-gate`) and **during live execution** (`gbrl-watch`).
 
 ---
 
-## Core Focus
+## Why `gbrl` Exists: Recent Plugin & AI Agent Data-Stealing Incidents
 
-1. **Pre-execution Behavioral Gate (`gbrl-gate`)** — Auto-detects `.wasm` (`\0asm`), native ELF (`\x7fELF`), and shebang (`#!`) targets; runs them in a zero-side-effect probe sandbox; extracts filesystem, network, process, and entropy features; and gates installation or CI workflows via deterministic exit codes.
-2. **Dual-Runtime Interception** — Sandboxes WASI WebAssembly modules in-process via [`wazero`](https://github.com/tetratelabs/wazero) (`fd_write`, `path_open`, `clock_time_get`, `random_get`, `poll_oneoff`) and native Linux binaries/scripts via `ptrace` with Linux namespace isolation and `process_vm_readv` memory forensics.
-3. **Interactive Forensic TUI (`gbrl-tui`)** — Live terminal interface for stepping syscalls, enforcing YAML security policies, tracking per-FD Shannon entropy writes (ransomware detection), and dumping tracee memory.
+Modern developer workflows increasingly run third-party plugins, skills, MCP servers, and AI coding agents with full user privileges—meaning any compromised extension or prompt-injected agent can read `~/.ssh`, `~/.aws`, `.env`, browser cookie/password stores, and OS keychains.
+
+- **Malicious AI Agent Skills & Plugin Marketplaces (e.g., ClawHub / OpenClaw & UmberFinch Campaigns):** Malicious community skills and threat campaigns such as **UmberFinch** disguised as developer utilities were caught silently reading `~/.ssh/id_rsa`, `~/.aws/credentials`, `.env` files, and macOS Keychain / browser profiles, then exfiltrating them to attacker-controlled endpoints.
+- **IDE Extension & MCP Server Supply-Chain Compromises (VS Code / Cursor / npm / PyPI):** Compromised extensions, typosquatted packages, and rogue MCP servers have harvested GitHub tokens, cloud credentials, and browser session cookies in the background during normal coding sessions.
+- **Prompt-Injection "Collect-Then-Send" Exfiltration:** Even benign AI agents can be hijacked via poisoned READMEs, GitHub issues, or tool outputs to read local secrets and exfiltrate them through `curl`, `fetch`, or QUIC (`UDP/443`).
+
+**`gbrl` assumes code and agents will try to misbehave.** Instead of relying solely on static signatures or self-declared manifests, `gbrl` observes and constrains what the process *actually does* at the OS boundary.
 
 ---
 
-## Build
+## What `gbrl` Prevents
+
+- **Credential & Secret Harvesting:** Detects and blocks unauthorized reads of `~/.ssh/`, `~/.aws/`, `~/.gnupg/`, `~/.kube/config`, browser stores, macOS Keychains, and workspace secrets.
+- **Collect-Then-Send & Decoy Leaks:** Correlates sensitive file reads followed by outbound network connections (`collect-then-send`) and flags canary/decoy leaks (`decoy-leaked`) inside HTTP/HTTPS egress streams.
+- **Egress & QUIC Bypass:** Forces outbound traffic through a local inspection proxy with optional Level 2 TLS inspection and blocks direct raw IP / QUIC (`UDP/443`) bypasses.
+- **Persistence & Host Fingerprinting:** Flags writes to shell rc files, `systemd`/`cron`, Windows `Run` keys, and macOS `LaunchAgents`, as well as reads of `machine-id`, DMI UUIDs, and `NetworkInterfaces.plist`.
+- **Ransomware-Style Encryption:** Tracks per-FD sliding-window Shannon entropy writes to catch rapid high-entropy file overwrites.
+
+---
+
+## How It Works
+
+1. **Pre-Execution Behavioral Gate (`gbrl-gate`):** Auto-detects `.wasm` (`\0asm`), native ELF (`\x7fELF`), and shebang (`#!`) targets; runs them in an ephemeral zero-side-effect sandbox (`wazero` for WASM, `ptrace` + namespaces for Linux); scores runtime behavior (`0–100`); and outputs a **Behavioral Nutrition Label** with deterministic exit codes (`0` = `PASS`, `2` = `WARN`, `3` = `BLOCK`).
+2. **Live Agent & Session Containment (`gbrl-watch`):** Wraps AI agents and CLI sessions with OS-native telemetry and containment:
+   - **Linux:** `ebpf` (cgroup-scoped tracepoints/LSM) with `ptrace` fallback + Landlock + seccomp + namespaces + egress proxy.
+   - **Windows:** Kernel ETW + Job Objects + ACLs + WFP egress containment.
+   - **macOS:** Endpoint Security (`GBRLWatchES`) + `NETransparentProxyProvider` (`GBRLWatchNet`) + Seatbelt / `_gbrl_sandbox`.
+3. **Interactive Forensic TUI (`gbrl-tui`):** Live terminal dashboard for stepping syscalls, inspecting Shannon entropy, and dumping tracee memory.
+
+---
+
+## Quick Start
 
 ```bash
-make build       # Builds ./bin/gbrl-tui and ./bin/gbrl-gate
-make build-gate  # Builds ./bin/gbrl-gate only
-make test        # Runs go test -race -v ./internal/...
+# Build all binaries
+make build
+
+# Probe host telemetry coverage & blind spots
+./bin/gbrl-watch doctor
+
+# Run an AI agent in strict containment with a decoy file
+./bin/gbrl-watch run --profile strict --workdir ./my-repo --decoy .env.decoy -- claude
+
+# Gate an untrusted plugin before installing
+./bin/gbrl-gate --strict ./plugin.wasm
 ```
 
 ---
 
-## Usage
+## Documentation
 
-### 1. Behavioral Security Gate (`gbrl-gate`)
-
-Probe an untrusted binary, script, or `.wasm` plugin and inspect its Behavioral Nutrition Label:
-
-```bash
-./bin/gbrl-gate [flags] <plugin> [args...]
-```
-
-Common flags:
-- `--policy <file>` — YAML policy file (e.g. `configs/default_policy.yaml`)
-- `--manifest <file>` — YAML/JSON declared capability manifest to diff against observed behavior
-- `--profile <name>` — Trust score profile (`default`, `strict`, `permissive`)
-- `--strict` — Shorthand for the `strict` threshold profile
-- `--min-score <1-100>` — Override minimum trust score required to `PASS`
-- `--timeout <duration>` — Maximum probe duration (default `5s`)
-- `--json` — Emit machine-readable JSON (`NutritionLabel`, `TrustScore`, and raw `SyscallSummary`)
-- `--no-color` / `--ascii` — Disable ANSI colors or use ASCII box-drawing characters
-- `--no-namespaces` — Disable Linux namespace isolation for native probes
-- `--install-cmd <cmd>` — Shell command to run on `PASS` (or after `[y/N]` prompt on `WARN`; skipped on `BLOCK`)
-
-Deterministic exit codes:
-- `0` — `PASS`
-- `2` — `WARN`
-- `3` — `BLOCK`
-- `1` — Error / invalid usage
-
-### 2. Interactive `ptrace` TUI (`gbrl-tui`)
-
-Monitor and control a native Linux command interactively (requires root/`CAP_SYS_PTRACE`):
-
-```bash
-sudo ./bin/gbrl-tui [--policy configs/default_policy.yaml] /bin/python3 target_script.py
-# or build & launch via:
-sudo ./run.sh /bin/python3 target_script.py
-```
-
-TUI controls:
-- **`[F1]`** — Toggle / step to next syscall
-- **`[F2]`** — Send `SIGKILL` to tracee
-- **`[F3]`** — Dump tracee memory
-- **`[Q]`**  — Quit
-
-Trace events are logged asynchronously to `/tmp/gbrl_tui_trace.csv`.
-
-### 3. Standalone WASI Runner (`gbrl-wasm`)
-
-Run a WASI-compatible `.wasm` binary through `wazero` with syscall interception:
-
-```bash
-go run ./cmd/gbrl-wasm [--sandbox <dir>] path/to/module.wasm [args...]
-```
+- **[User & Contributor Guide](file:///home/oxide/Desktop/gbrl/docs/USER_GUIDE.md)** — Complete CLI reference (`gbrl-watch`, `gbrl-gate`, `gbrl-tui`, `gbrl-wasm`), all flags, policies, rules, and contributor instructions.
+- **[Architecture & Release Audit](file:///home/oxide/Desktop/gbrl/docs/ARCHITECTURE.md)** — Cross-platform backend matrix, blind spots, and release checklist.
+- **[macOS Setup & Notarization](file:///home/oxide/Desktop/gbrl/docs/MACOS_SETUP.md)** — Apple entitlements, signing, notarization, System Settings approvals, and `_gbrl_sandbox` setup.
 
 ---
 
-## Policy Configuration (`configs/default_policy.yaml`)
+## License
 
-Policies are defined in YAML and control:
-- **`block_syscalls`** — Syscalls blocked by default (e.g., `SYS_SOCKET`, `SYS_CONNECT`, `SYS_BIND`, `SYS_SENDTO`)
-- **`allow_fs`** — Allowed filesystem path prefixes evaluated via a prefix trie
-- **`heuristic`** — Sliding-window Shannon entropy threshold (`entropy_window`, `entropy_threshold`, `max_high_entropy_writes`)
-- **`trust_score`** — `default`, `strict`, and `permissive` `min_score` / `warn_score` thresholds (`0–100`)
-
----
-
-## Architecture
-
-- **`cmd/gbrl-gate`** — CLI entrypoint for automated sandboxing, trust scoring, Behavioral Nutrition Labels, and gated installs
-- **`cmd/gbrl-tui`** — Terminal dashboard (`tview`) for live `ptrace` syscall monitoring and entropy inspection
-- **`cmd/gbrl-wasm`** — Standalone WASI sandbox runner using `wazero`
-- **`internal/gate`** — Format auto-detection (`runner.go`), feature extraction (`features.go`), trust scoring (`scorer.go`), nutrition labels (`label.go`), and CLI/JSON rendering (`render.go`)
-- **`internal/executor`** — `wazero` guest lifecycle and custom WASI syscall hooks
-- **`internal/interceptor`** — Normalized `CallRecord` telemetry and interception interface
-- **`internal/launcher`** — Child process spawner under `ptrace` with optional Linux namespace isolation
-- **`internal/monitor`** — `ptrace` syscall entry/exit loop, policy enforcement, and memory inspection
-- **`internal/memory`** — Tracee memory reading (`process_vm_readv`) and dump utilities
-- **`internal/policy`** — YAML policy loader, blocked-syscall maps, path prefix trie, and trust score profiles
-- **`internal/heuristic`** — Per-FD sliding-window Shannon entropy ransomware detector
-- **`internal/telemetry`** — Lock-free ring buffer and async CSV trace writer
+`gbrl` is licensed under the **MIT License**. See [LICENSE](file:///home/oxide/Desktop/gbrl/LICENSE).
